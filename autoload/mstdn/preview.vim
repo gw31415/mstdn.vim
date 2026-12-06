@@ -219,7 +219,8 @@ endfunction
 " border; rows and cols inside it), below the text or at its right.
 function! s:room() abort
   let [line, col, height, width] = s:outer(s:p.text)
-  let bottom = &lines - &cmdheight
+  " (Above the status line.)
+  let bottom = &lines - &cmdheight - 1
   let maxcols = s:option('image_max_cols', 60)
   let maxrows = s:option('image_max_rows', 20)
   " Below the text.

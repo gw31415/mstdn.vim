@@ -377,7 +377,7 @@ func (p *Plugin) itemAt(params []any) (*buffer, timeline.Item, error) {
 		return nil, timeline.Item{}, err
 	}
 	var lnum int
-	if err := sdk.DecodeArgs(params[1:], &lnum); err != nil {
+	if err := sdk.DecodeArgs(params[1:min(2, len(params))], &lnum); err != nil {
 		return nil, timeline.Item{}, err
 	}
 	b.mu.Lock()

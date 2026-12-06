@@ -8,3 +8,5 @@ require (
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.63.0
 )
+
+require github.com/creack/pty v1.1.24

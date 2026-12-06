@@ -193,6 +193,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.stream(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/media/") {
+		s.media(w, r)
+		return
+	}
 	if r.Header.Get("Authorization") != "Bearer "+Token {
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, map[string]any{"error": "The access token is invalid"})

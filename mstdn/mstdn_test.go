@@ -1,0 +1,219 @@
+package mstdn
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"image/png"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Shougo/goda.vim/sdk"
+
+	"github.com/gw31415/mstdn.vim/internal/api"
+	"github.com/gw31415/mstdn.vim/internal/fakemastodon"
+	"github.com/gw31415/mstdn.vim/internal/stream"
+	"github.com/gw31415/mstdn.vim/internal/timeline"
+)
+
+// editor records the calls of the plugin, and keeps the lines of the
+// buffers as mstdn#internal#apply() would.
+type editor struct {
+	mu    sync.Mutex
+	calls []string
+	bufs  map[int][]string
+	signs map[int]string
+	last  map[string][]any
+}
+
+func newEditor() *editor {
+	return &editor{bufs: map[int][]string{}, signs: map[int]string{}, last: map[string][]any{}}
+}
+
+func (e *editor) Meta() sdk.Meta { return sdk.Meta{Host: "vim"} }
+func (e *editor) Call(ctx context.Context, fn string, args ...any) (any, error) {
+	return nil, e.Notify(ctx, fn, args...)
+}
+func (e *editor) Eval(ctx context.Context, expr string) (any, error) { return nil, nil }
+func (e *editor) Cmd(ctx context.Context, cmd string) error          { return nil }
+
+func (e *editor) Notify(ctx context.Context, fn string, args ...any) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.last[fn] = args
+	switch fn {
+	case "mstdn#internal#msg":
+		e.calls = append(e.calls, fmt.Sprint(args...))
+	case "mstdn#internal#apply":
+		bufnr := args[0].(int)
+		lines := e.bufs[bufnr]
+		for _, op := range args[1].([]timeline.Op) {
+			switch op.Op {
+			case "reset":
+				lines = append([]string(nil), op.Lines...)
+			case "delete":
+				lines = append(lines[:op.Lnum-1:op.Lnum-1], lines[op.Lnum-1+op.Count:]...)
+			case "insert":
+				lines = append(lines[:op.Lnum:op.Lnum], append(append([]string(nil), op.Lines...), lines[op.Lnum:]...)...)
+			case "set":
+				copy(lines[op.Lnum-1:], op.Lines)
+			}
+		}
+		e.bufs[bufnr] = lines
+		e.signs[bufnr] = fmt.Sprint(args[2])
+	}
+	return nil
+}
+
+func (e *editor) lines(bufnr int) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.bufs[bufnr]...)
+}
+
+func (e *editor) messages() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return strings.Join(e.calls, "\n")
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestPlugin(t *testing.T) {
+	stream.Backoff = func(int) time.Duration { return 50 * time.Millisecond }
+	srv := fakemastodon.New(30)
+	defer srv.Close()
+	p := New(Options{
+		StorePath: filepath.Join(t.TempDir(), "users.json"),
+		Client:    &api.Client{HTTP: &http.Client{}, Scheme: "http"},
+	})
+	defer p.Close(context.Background())
+	e := newEditor()
+	ctx := context.Background()
+	hs := p.Handlers()
+	call := func(method string, params ...any) (any, error) { return hs[method](ctx, e, params) }
+
+	// Login.
+	call("login", srv.Addr(), "bad")
+	waitFor(t, "the error of login", func() bool { return strings.Contains(e.messages(), "login failed") })
+	call("login", "https://"+srv.Addr()+"/", fakemastodon.Token)
+	user := "alice@" + srv.Addr()
+	waitFor(t, "login", func() bool {
+		u, _ := call("users")
+		return fmt.Sprint(u) == "["+user+"]"
+	})
+
+	// A timeline: the 20 latest, then LOAD MORE.
+	call("open", int64(3), "mstdn://"+user+"/home")
+	waitFor(t, "the timeline", func() bool { return len(e.lines(3)) == 21 })
+	if l := e.lines(3); !strings.Contains(l[0], "status 30") || l[20] != timeline.LoadMoreLine {
+		t.Fatalf("%q", l)
+	}
+	waitFor(t, "the stream", func() bool { return srv.Streams() == 1 })
+
+	// LOAD MORE: the 10 older ones, and it goes once there are no more.
+	call("loadMore", int64(3), int64(21))
+	waitFor(t, "loadMore", func() bool { return len(e.lines(3)) == 31 })
+	call("loadMore", int64(3), int64(31))
+	waitFor(t, "the end", func() bool { return len(e.lines(3)) == 30 })
+
+	// The stream.
+	srv.Post("new", "")
+	waitFor(t, "update", func() bool { return strings.Contains(e.lines(3)[0], "new") })
+	srv.Delete(30)
+	waitFor(t, "delete", func() bool { return len(e.lines(3)) == 30 && !strings.Contains(e.lines(3)[1], "status 30") })
+
+	// The status of a line.
+	s, err := call("status", int64(3), int64(1))
+	if err != nil || s.(map[string]any)["inReplyToId"] != nil || s.(map[string]any)["account"].(map[string]any)["display_name"] != "Bob" {
+		t.Fatalf("%v %v", s, err)
+	}
+	if id, _ := call("statusId", int64(3), int64(2)); id != "29" {
+		t.Fatalf("%v", id)
+	}
+	if u, _ := call("user", int64(3)); u != user {
+		t.Fatal(u)
+	}
+	if _, err := call("user", int64(4)); err == nil {
+		t.Fatal("no error for buffer 4")
+	}
+	d, err := call("detail", int64(3), int64(2))
+	if err != nil || !strings.Contains(fmt.Sprint(d), "status 29") {
+		t.Fatal(d, err)
+	}
+
+	// Favourite: the sign.
+	res, err := call("request", user, "POST", "/api/v1/statuses/29/favourite")
+	if err != nil || res.(map[string]any)["favourited"] != true {
+		t.Fatalf("%v %v", res, err)
+	}
+	if got := e.signs[3]; got != "[map[lnum:2 name:mstdn_fav]]" {
+		t.Fatalf("%v", got)
+	}
+	if _, err := call("request", user, "POST", "/api/v1/statuses/999/favourite"); err == nil {
+		t.Fatal("no error for 404")
+	}
+
+	// Post and edit send their bodies.
+	call("post", user, "POST", "/api/v1/statuses", map[string]any{"status": "hi"})
+	call("post", user, "PUT", "/api/v1/statuses/29", map[string]any{"status": "edited"})
+	srv.Mu().Lock()
+	got := strings.Join(srv.Requests, "\n")
+	srv.Mu().Unlock()
+	if !strings.Contains(got, `POST /api/v1/statuses {"status":"hi"}`) || !strings.Contains(got, `PUT /api/v1/statuses/29 {"status":"edited"}`) {
+		t.Fatalf("%s", got)
+	}
+
+	// The connection lost: connected again, the latest fetched behind a
+	// LOAD MORE (that goes once they reach those of the timeline).
+	srv.DropStreams()
+	waitFor(t, "disconnected", func() bool { return strings.Contains(e.messages(), "disconnected") })
+	waitFor(t, "reconnected", func() bool { return strings.Contains(e.messages(), "reconnected") && srv.Streams() == 1 })
+	waitFor(t, "the latest", func() bool {
+		l := e.lines(3)
+		return strings.Contains(l[0], "hi") && !strings.Contains(l[1], "LOAD MORE")
+	})
+
+	// Upload.
+	img := filepath.Join(t.TempDir(), "a.png")
+	f, _ := os.Create(img)
+	png.Encode(f, image.NewNRGBA(image.Rect(0, 0, 4, 3)))
+	f.Close()
+	if id, err := call("upload", user, img); err != nil || id != "m1" {
+		t.Fatalf("%v %v", id, err)
+	}
+	if _, err := call("upload", user, "/nonexistent"); err == nil {
+		t.Fatal("no error")
+	}
+
+	// Defaults, timelines, close, logout.
+	call("open", int64(5), "mstdn://"+user+"/local/tag/vim")
+	if d, _ := call("statusDefaults", int64(5)); fmt.Sprint(d) != "map[status: #vim]" {
+		t.Fatal(d)
+	}
+	if b, _ := call("timelines"); fmt.Sprint(b) != "[3 5]" {
+		t.Fatal(b)
+	}
+	call("close", int64(5))
+	call("close", int64(3))
+	waitFor(t, "closed", func() bool { return srv.Streams() == 0 })
+	if _, err := call("logout", user); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := call("users"); len(u.([]any)) != 0 {
+		t.Fatal(u)
+	}
+}

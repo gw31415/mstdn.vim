@@ -84,6 +84,13 @@ func Prepare(data []byte, r Request, dir string) (Result, error) {
 		return Result{}, errors.New("empty image")
 	}
 	pw, ph, cols, rows := Fit(b.Dx(), b.Dy(), r)
+	if r.Backend != Vim {
+		// The terminal scales it to the cells: twice the pixels guessed
+		// (the cells may be larger, as on a Retina display), at most
+		// those of the image.
+		pw, ph, _, _ = Fit(b.Dx(), b.Dy(), Request{MaxCols: cols, MaxRows: rows,
+			CellWidth: 2 * max(r.CellWidth, 1), CellHeight: 2 * max(r.CellHeight, 1)})
+	}
 	dst := image.NewNRGBA(image.Rect(0, 0, pw, ph))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
 

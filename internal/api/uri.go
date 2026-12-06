@@ -24,7 +24,7 @@ type Source struct {
 
 // URI is a parsed mstdn://username@server/... buffer name.
 type URI struct {
-	User     string // username@server
+	User   string // username@server
 	Source Source
 }
 

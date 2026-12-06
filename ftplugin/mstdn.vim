@@ -20,8 +20,9 @@ nnoremap <buffer><silent><nowait> B <Cmd>call mstdn#timeline#toggle_boost()<CR>
 nnoremap <buffer><silent> gx <Cmd>call mstdn#timeline#browse()<CR>
 nnoremap <buffer><silent> yu <Cmd>call setreg(v:register, mstdn#timeline#url())<CR>
 nnoremap <buffer><silent> <C-r> <Cmd>call mstdn#timeline#reconnect()<CR>
-nnoremap <buffer><silent><expr> G line('.') == line('$') && mstdn#timeline#is_load_more(line('$'))
-      \ ? '<Cmd>call mstdn#timeline#load_more(line("$"))<CR>' : 'G'
+" G: the end, and the statuses older than it.
+nnoremap <buffer><silent><expr> G mstdn#timeline#is_load_more(line('$'))
+      \ ? 'G<Cmd>call mstdn#timeline#load_more(line("$"))<CR>' : 'G'
 let b:undo_ftplugin ..= ' | silent! nunmap <buffer> <CR> | silent! nunmap <buffer> K'
       \ .. ' | silent! nunmap <buffer> <C-j> | silent! nunmap <buffer> <C-k>'
       \ .. ' | silent! nunmap <buffer> f | silent! nunmap <buffer> B | silent! nunmap <buffer> gx'
