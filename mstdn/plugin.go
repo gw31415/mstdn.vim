@@ -16,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -59,6 +61,7 @@ type buffer struct {
 	view    timeline.View
 	signs   string          // the signs sent last
 	loading map[string]bool // the LOAD MOREs being fetched
+	closed  bool            // the buffer was closed (or opened again)
 }
 
 // Options are those of New.
@@ -114,7 +117,7 @@ func (p *Plugin) Handlers() map[string]sdk.Handler {
 		"logout": p.handler(p.logout),
 		// The REST API.
 		"request": p.handler(p.request),
-		"post":    p.notified(p.request),
+		"post":    p.notified(p.post),
 		"upload":  p.handler(p.upload),
 		// Timelines.
 		"open":           p.notified(p.open),
@@ -174,10 +177,27 @@ func (p *Plugin) notify(fn string, args ...any) {
 
 func (p *Plugin) msg(text string) { p.notify("mstdn#internal#msg", text, "INFO") }
 
+// secret is what must not be shown: a token in a URL.
+var secret = regexp.MustCompile(`(access_token=)[^&\s"]+`)
+
 func (p *Plugin) msgError(err error) {
 	if err != nil && !errors.Is(err, context.Canceled) {
-		p.notify("mstdn#internal#msg", err.Error(), "ERROR")
+		p.notify("mstdn#internal#msg", secret.ReplaceAllString(err.Error(), "${1}..."), "ERROR")
 	}
+}
+
+// background runs fn in a goroutine, showing its error; a panic does not
+// end the binary.
+func (p *Plugin) background(fn func() error) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				fmt.Fprintf(os.Stderr, "mstdn: panic: %v\n%s", r, debug.Stack())
+				p.msgError(fmt.Errorf("internal error: %v", r))
+			}
+		}()
+		p.msgError(fn())
+	}()
 }
 
 // --- Accounts ---
@@ -189,17 +209,27 @@ func (p *Plugin) login(ctx context.Context, params []any) (any, error) {
 		return nil, err
 	}
 	server = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(server, "https://"), "http://"), "/")
-	go func() {
+	p.background(func() error {
 		username, err := p.client.VerifyCredentials(p.ctx, server, token)
-		if err == nil {
-			err = p.store.Put(api.Account{Username: username, Server: server, Token: token})
-		}
 		if err != nil {
-			p.msgError(err)
-			return
+			return err
 		}
-		p.msg(fmt.Sprintf("Logged in as %s@%s. Open mstdn://%s@%s/home", username, server, username, server))
-	}()
+		acc := api.Account{Username: username, Server: server, Token: token}
+		if err := p.store.Put(acc); err != nil {
+			return err
+		}
+		// The timelines open use the new token.
+		if bs := p.buffersOf(acc.String()); len(bs) > 0 {
+			p.mu.Lock()
+			for _, b := range bs {
+				b.acc = acc
+			}
+			p.mu.Unlock()
+			p.hub.SetAccount(acc)
+		}
+		p.msg(fmt.Sprintf("Logged in as %s. Open mstdn://%s/home", acc, acc))
+		return nil
+	})
 	return nil, nil
 }
 
@@ -226,7 +256,14 @@ func (p *Plugin) logout(ctx context.Context, params []any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, p.store.Remove(username, server)
+	if err := p.store.Remove(username, server); err != nil {
+		return nil, err
+	}
+	// Its timelines stop.
+	for _, b := range p.buffersOf(user) {
+		p.closeBufnr(b.bufnr)
+	}
+	return nil, nil
 }
 
 // --- The REST API ---
@@ -252,6 +289,16 @@ func (p *Plugin) request(ctx context.Context, params []any) (any, error) {
 		p.updated(user, s)
 	}
 	return res, nil
+}
+
+// post(user, method, endpoint [, body]) is request() in the background:
+// what Vim script notifies does not wait for the server.
+func (p *Plugin) post(ctx context.Context, params []any) (any, error) {
+	p.background(func() error {
+		_, err := p.request(p.ctx, params)
+		return err
+	})
+	return nil, nil
 }
 
 // updated shows the status s changed (or a boost of s, the boost and s) in
@@ -319,6 +366,9 @@ func (p *Plugin) upload(ctx context.Context, params []any) (any, error) {
 
 // sync sends what changed of b to the editor; the caller holds b.mu.
 func (p *Plugin) sync(b *buffer) {
+	if b.closed {
+		return
+	}
 	ops := b.view.Sync(&b.tl)
 	var signs []any
 	var key strings.Builder
@@ -370,22 +420,24 @@ func (p *Plugin) buffer(params []any) (*buffer, error) {
 	return b, nil
 }
 
-// itemAt returns the item of the line lnum of the buffer: (bufnr, lnum).
+// itemAt returns the item of the buffer: (bufnr, id). id is that of the
+// line (b:mstdn_ids), or the id of a status.
 func (p *Plugin) itemAt(params []any) (*buffer, timeline.Item, error) {
 	b, err := p.buffer(params)
 	if err != nil {
 		return nil, timeline.Item{}, err
 	}
-	var lnum int
-	if err := sdk.DecodeArgs(params[1:min(2, len(params))], &lnum); err != nil {
+	var id string
+	if err := sdk.DecodeArgs(params[1:min(2, len(params))], &id); err != nil {
 		return nil, timeline.Item{}, err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if lnum < 1 || lnum > len(b.tl.Items) {
-		return nil, timeline.Item{}, fmt.Errorf("line %d is not a status", lnum)
+	it, ok := b.tl.Find(id)
+	if !ok {
+		return nil, timeline.Item{}, fmt.Errorf("%s is not in the timeline", id)
 	}
-	return b, b.tl.Items[lnum-1], nil
+	return b, it, nil
 }
 
 func (p *Plugin) statusAt(params []any) (*buffer, *api.Status, error) {
@@ -441,6 +493,9 @@ func (p *Plugin) closeBufnr(bufnr int) {
 	delete(p.buffers, bufnr)
 	p.mu.Unlock()
 	if ok {
+		b.mu.Lock()
+		b.closed = true
+		b.mu.Unlock()
 		p.hub.Unsubscribe(b.acc, b.src.Stream)
 	}
 }
@@ -469,7 +524,7 @@ func (p *Plugin) user(ctx context.Context, params []any) (any, error) {
 	return b.acc.String(), nil
 }
 
-// status(bufnr, lnum) is the status of the line (the one boosted, of a
+// status(bufnr, id) is the status of the line (the one boosted, of a
 // boost), the keys of its top level in camelCase.
 func (p *Plugin) status(ctx context.Context, params []any) (any, error) {
 	_, s, err := p.statusAt(params)
@@ -479,7 +534,8 @@ func (p *Plugin) status(ctx context.Context, params []any) (any, error) {
 	return s.Target().CamelRaw(), nil
 }
 
-// statusId(bufnr, lnum)
+// statusId(bufnr, id) is the id of the status to act on (the status
+// boosted, of a boost).
 func (p *Plugin) statusID(ctx context.Context, params []any) (any, error) {
 	_, s, err := p.statusAt(params)
 	if err != nil {
@@ -508,7 +564,7 @@ func (p *Plugin) refresh(b *buffer) {
 	lm := b.tl.AddLoadMore()
 	p.sync(b)
 	b.mu.Unlock()
-	go func() { p.msgError(p.fill(b, lm)) }()
+	p.background(func() error { return p.fill(b, lm) })
 }
 
 // fill fetches the statuses of the LOAD MORE lm: those older than the
@@ -517,15 +573,13 @@ func (p *Plugin) refresh(b *buffer) {
 func (p *Plugin) fill(b *buffer, lm string) error {
 	b.mu.Lock()
 	newer, older, err := b.tl.Around(lm)
-	if err == nil && b.loading[lm] {
-		err = errors.New("loading...")
-	}
+	loading := err == nil && b.loading[lm]
 	if err == nil {
 		b.loading[lm] = true
 	}
 	b.mu.Unlock()
-	if err != nil {
-		return err
+	if err != nil || loading {
+		return err // (a press while it loads does nothing)
 	}
 	defer func() {
 		b.mu.Lock()
@@ -551,7 +605,7 @@ func (p *Plugin) fill(b *buffer, lm string) error {
 	return nil
 }
 
-// loadMore(bufnr, lnum) fetches the statuses of the LOAD MORE of the line.
+// loadMore(bufnr, id) fetches the statuses of the LOAD MORE id.
 func (p *Plugin) loadMore(ctx context.Context, params []any) (any, error) {
 	b, it, err := p.itemAt(params)
 	if err != nil {
@@ -563,7 +617,7 @@ func (p *Plugin) loadMore(ctx context.Context, params []any) (any, error) {
 	if p.hub.State(b.acc.String()) == stream.Closed {
 		p.hub.Reconnect(b.acc.String())
 	}
-	go func() { p.msgError(p.fill(b, it.ID)) }()
+	p.background(func() error { return p.fill(b, it.ID) })
 	return nil, nil
 }
 
@@ -604,6 +658,7 @@ func (p *Plugin) redraw(ctx context.Context, params []any) (any, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.tl.Rerender()
 	b.view.Reset()
 	b.signs = "?"
 	p.sync(b)

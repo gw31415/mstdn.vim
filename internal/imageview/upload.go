@@ -21,9 +21,9 @@ const MaxUploadSize = 1200
 // ToJPEG makes the image a JPEG of at most MaxUploadSize, on white where
 // it is transparent.
 func ToJPEG(data []byte) ([]byte, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
+	src, err := decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load image: %w", err)
+		return nil, err
 	}
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
 	if w == 0 || h == 0 {

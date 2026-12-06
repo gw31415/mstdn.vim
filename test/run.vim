@@ -52,6 +52,14 @@ try
   " The popup, with an image (none: the statuses have no media).
   call mstdn#preview#open()
   call s:check(mstdn#preview#is_open(), 'the popup')
+  " Opening it moves nothing: it stays open; and it scrolls.
+  doautocmd CursorMoved
+  call s:check(mstdn#preview#is_open(), 'the popup closed by itself')
+  call s:check(mstdn#preview#scroll(1), 'scroll')
+  call mstdn#preview#toggle()
+  call s:check(!mstdn#preview#is_open(), 'toggle')
+  call mstdn#preview#toggle()
+  call s:check(mstdn#preview#is_open(), 'toggle again')
   normal! j
   doautocmd CursorMoved
   call s:check(!mstdn#preview#is_open(), 'the popup closed')

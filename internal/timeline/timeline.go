@@ -18,9 +18,22 @@ type Item struct {
 	ID        string
 	CreatedAt time.Time
 	Status    *api.Status // nil for a LOAD MORE
+	line      string      // Line(), made once
 }
 
-func statusItem(s *api.Status) Item { return Item{ID: s.ID, CreatedAt: s.CreatedAt, Status: s} }
+func statusItem(s *api.Status) Item {
+	it := Item{ID: s.ID, CreatedAt: s.CreatedAt, Status: s}
+	it.line = Line(it)
+	return it
+}
+
+func loadMoreItem(createdAt time.Time) Item {
+	return Item{LoadMore: true, ID: newID(), CreatedAt: createdAt, line: LoadMoreLine}
+}
+
+// MaxItems is how many items a timeline keeps: the oldest go, behind a LOAD
+// MORE.
+var MaxItems = 1000
 
 func newID() string {
 	b := make([]byte, 8)
@@ -51,6 +64,22 @@ func idLess(a, b string) bool {
 // Timeline is the items of a buffer, in order.
 type Timeline struct {
 	Items []Item
+}
+
+// Find returns the item id (a status, a LOAD MORE), or a status whose
+// target is id.
+func (t *Timeline) Find(id string) (Item, bool) {
+	for _, it := range t.Items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	for _, it := range t.Items {
+		if it.Status != nil && it.Status.Target().ID == id {
+			return it, true
+		}
+	}
+	return Item{}, false
 }
 
 // Index is the index of the item id, or -1.
@@ -86,6 +115,20 @@ func (t *Timeline) Add(statuses []*api.Status) {
 	if added {
 		sort.SliceStable(t.Items, func(i, j int) bool { return before(t.Items[i], t.Items[j]) })
 	}
+	if len(t.Items) > MaxItems {
+		t.Items = t.Items[:MaxItems-1]
+		if last := t.Items[len(t.Items)-1]; !last.LoadMore {
+			t.Items = append(t.Items, loadMoreItem(last.CreatedAt.Add(-time.Nanosecond)))
+		}
+	}
+}
+
+// Rerender makes the lines again (the day changed: the times are shown
+// otherwise).
+func (t *Timeline) Rerender() {
+	for i := range t.Items {
+		t.Items[i].line = Line(t.Items[i])
+	}
 }
 
 // Update replaces the statuses whose target is s (s itself, or the boosts
@@ -98,6 +141,7 @@ func (t *Timeline) Update(s *api.Status) bool {
 		}
 		if it.ID == s.ID || it.Status.Target().ID == s.ID {
 			t.Items[i].Status = it.Status.WithTarget(s)
+			t.Items[i].line = Line(t.Items[i])
 			found = true
 		}
 	}
@@ -114,7 +158,7 @@ func (t *Timeline) AddLoadMore() string {
 	if len(t.Items) > 0 {
 		createdAt = t.Items[0].CreatedAt
 	}
-	lm := Item{LoadMore: true, ID: newID(), CreatedAt: createdAt}
+	lm := loadMoreItem(createdAt)
 	t.Items = append([]Item{lm}, t.Items...)
 	return lm.ID
 }

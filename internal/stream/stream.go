@@ -5,11 +5,13 @@ package stream
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 
 	"github.com/gw31415/mstdn.vim/internal/api"
 )
@@ -48,6 +50,13 @@ var Backoff = func(n int) time.Duration {
 	return min(d, time.Minute)
 }
 
+// PingInterval is how often an open connection is checked: one that does
+// not answer in PingTimeout is lost (a sleep, another network).
+var (
+	PingInterval = 30 * time.Second
+	PingTimeout  = 10 * time.Second
+)
+
 // Hub is the connections.
 type Hub struct {
 	client  *api.Client
@@ -62,10 +71,12 @@ type conn struct {
 	acc    api.Account
 	subs   map[api.Stream]int // the timelines subscribed to each stream
 	state  State
-	ws     *websocket.Conn
 	cancel context.CancelFunc
 	kick   chan struct{} // connect now, instead of waiting
 	manual bool          // closed by Reconnect
+	// out is the messages to send, in order, while open (one writer).
+	out    chan message
+	closer func() // closes the open connection
 }
 
 // New returns a Hub; ctx ends its connections.
@@ -78,12 +89,21 @@ type message struct {
 	api.Stream
 }
 
+// send queues a message, when open (the subscriptions are sent as it
+// opens otherwise).
 func (h *Hub) send(c *conn, typ string, s api.Stream) {
-	if c.state != Open || c.ws == nil {
-		return // (subscribed once open)
+	if c.state != Open {
+		return
 	}
-	ws := c.ws
-	go wsjson.Write(h.ctx, ws, message{typ, s})
+	select {
+	case c.out <- message{typ, s}:
+	default:
+		// (Full: the connection is stuck. Connect again, which subscribes
+		// everything.)
+		if c.closer != nil {
+			c.closer()
+		}
+	}
 }
 
 // Subscribe subscribes a timeline of acc to s, and connects acc if it is
@@ -94,7 +114,8 @@ func (h *Hub) Subscribe(acc api.Account, s api.Stream) {
 	c := h.conns[acc.String()]
 	if c == nil {
 		ctx, cancel := context.WithCancel(h.ctx)
-		c = &conn{acc: acc, subs: map[api.Stream]int{}, cancel: cancel, kick: make(chan struct{}, 1)}
+		c = &conn{acc: acc, subs: map[api.Stream]int{}, cancel: cancel,
+			kick: make(chan struct{}, 1), out: make(chan message, 256)}
 		h.conns[acc.String()] = c
 		go h.run(ctx, c)
 	}
@@ -126,6 +147,18 @@ func (h *Hub) Unsubscribe(acc api.Account, s api.Stream) {
 	h.send(c, "unsubscribe", s)
 }
 
+// SetAccount changes the token of the account (logged in again), and
+// connects again with it.
+func (h *Hub) SetAccount(acc api.Account) {
+	h.mu.Lock()
+	c := h.conns[acc.String()]
+	if c != nil {
+		c.acc = acc
+	}
+	h.mu.Unlock()
+	h.Reconnect(acc.String())
+}
+
 // Reconnect connects user again now: at once when the connection is lost
 // (instead of waiting), after closing it when it is open.
 func (h *Hub) Reconnect(user string) {
@@ -135,9 +168,9 @@ func (h *Hub) Reconnect(user string) {
 	if c == nil {
 		return
 	}
-	if c.ws != nil {
+	if c.closer != nil {
 		c.manual = true
-		go c.ws.Close(websocket.StatusNormalClosure, "reconnect")
+		c.closer()
 	}
 	select {
 	case c.kick <- struct{}{}:
@@ -155,69 +188,132 @@ func (h *Hub) State(user string) State {
 	return Closed
 }
 
-func (h *Hub) setState(c *conn, s State, ws *websocket.Conn) []api.Stream {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	c.state, c.ws = s, ws
-	var streams []api.Stream
-	for s := range c.subs {
-		streams = append(streams, s)
-	}
-	return streams
-}
-
 // run connects c until ctx ends.
 func (h *Hub) run(ctx context.Context, c *conn) {
+	defer recoverPanic()
+	h.mu.Lock()
 	user := c.acc.String()
+	h.mu.Unlock()
 	opened, failures := false, 0
 	for ctx.Err() == nil {
-		h.setState(c, Connecting, nil)
-		ws, _, err := websocket.Dial(ctx, h.client.StreamingURL(c.acc), &websocket.DialOptions{HTTPClient: h.client.HTTP})
+		h.mu.Lock()
+		c.state = Connecting
+		acc := c.acc
+		h.mu.Unlock()
+		ws, _, err := websocket.Dial(ctx, h.client.StreamingURL(acc), &websocket.DialOptions{
+			HTTPClient: h.client.HTTP, HTTPHeader: h.client.StreamingHeader(acc),
+		})
 		if err == nil {
-			ws.SetReadLimit(16 << 20)
-			streams := h.setState(c, Open, ws)
-			for _, s := range streams {
-				if err = wsjson.Write(ctx, ws, message{"subscribe", s}); err != nil {
-					break
-				}
-			}
-			if err == nil {
-				h.handler.Opened(user, opened)
-				opened, failures = true, 0
-				err = h.read(ctx, ws, user)
-			}
-			ws.CloseNow()
+			err = h.serve(ctx, c, ws, user, opened)
+			opened, failures = true, 0
 		}
-		h.setState(c, Closed, nil)
+		h.mu.Lock()
+		c.state, c.closer = Closed, nil
+		manual := c.manual
+		c.manual = false
+		h.mu.Unlock()
 		if ctx.Err() != nil {
 			return
 		}
 		failures++
-		h.mu.Lock()
-		manual := c.manual
-		c.manual = false
-		h.mu.Unlock()
 		if failures == 1 && !manual {
 			h.handler.Lost(user, err) // (once, not at each try)
+		}
+		wait := Backoff(failures)
+		if manual {
+			wait = 0
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-c.kick:
-		case <-time.After(Backoff(failures)):
+		case <-time.After(wait):
 		}
 	}
 }
 
-func (h *Hub) read(ctx context.Context, ws *websocket.Conn, user string) error {
-	for {
-		_, data, err := ws.Read(ctx)
-		if err != nil {
-			return err
+// serve subscribes the streams, and reads the events and writes what is
+// sent until the connection is lost.
+func (h *Hub) serve(ctx context.Context, c *conn, ws *websocket.Conn, user string, reconnected bool) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer ws.CloseNow()
+	ws.SetReadLimit(16 << 20)
+
+	h.mu.Lock()
+	for len(c.out) > 0 { // (of a connection before)
+		<-c.out
+	}
+	for s := range c.subs {
+		c.out <- message{"subscribe", s}
+	}
+	c.state = Open
+	c.closer = cancel
+	h.mu.Unlock()
+
+	errc := make(chan error, 3)
+	go func() { // the writer
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case m := <-c.out:
+				data, _ := json.Marshal(m)
+				if err := ws.Write(ctx, websocket.MessageText, data); err != nil {
+					errc <- err
+					return
+				}
+			}
 		}
-		var ev Event
-		if json.Unmarshal(data, &ev) == nil {
-			h.handler.Event(user, ev)
+	}()
+	go func() { // the pings
+		t := time.NewTicker(PingInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				pctx, pcancel := context.WithTimeout(ctx, PingTimeout)
+				err := ws.Ping(pctx)
+				pcancel()
+				if err != nil {
+					errc <- fmt.Errorf("no answer to ping: %w", err)
+					return
+				}
+			}
 		}
+	}()
+	go func() { // the reader
+		defer func() {
+			if r := recover(); r != nil {
+				fmt.Fprintf(os.Stderr, "mstdn: panic: %v\n%s", r, debug.Stack())
+				errc <- fmt.Errorf("panic: %v", r)
+			}
+		}()
+		for {
+			_, data, err := ws.Read(ctx)
+			if err != nil {
+				errc <- err
+				return
+			}
+			var ev Event
+			if json.Unmarshal(data, &ev) == nil {
+				h.handler.Event(user, ev)
+			}
+		}
+	}()
+	h.handler.Opened(user, reconnected)
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func recoverPanic() {
+	if r := recover(); r != nil {
+		fmt.Fprintf(os.Stderr, "mstdn: panic: %v\n%s", r, debug.Stack())
 	}
 }

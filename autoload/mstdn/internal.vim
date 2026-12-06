@@ -32,6 +32,15 @@ function! mstdn#internal#apply(bufnr, ops, signs) abort
   if !bufloaded(a:bufnr)
     return
   endif
+  try
+    call s:apply(a:bufnr, a:ops, a:signs)
+  catch
+    call mstdn#internal#msg('cannot update the timeline (:call mstdn#timeline#redraw()): '
+          \ .. v:exception, 'ERROR')
+  endtry
+endfunction
+
+function! s:apply(bufnr, ops, signs) abort
   let tops = {}
   for winid in win_findbuf(a:bufnr)
     let info = getwininfo(winid)[0]
@@ -40,21 +49,24 @@ function! mstdn#internal#apply(bufnr, ops, signs) abort
     endif
   endfor
   let empty = getbufvar(a:bufnr, 'mstdn_empty', 1)
+  " The ids of the items of the lines.
+  let ids = getbufvar(a:bufnr, 'mstdn_ids', [])
   call setbufvar(a:bufnr, '&modifiable', 1)
   try
     for op in a:ops
       if op.op ==# 'reset'
         silent call deletebufline(a:bufnr, 1, '$')
-        let lines = get(op, 'lines', [])
+        let lines = op.lines is v:null ? [] : op.lines
         call setbufline(a:bufnr, 1, empty(lines) ? [''] : lines)
         let empty = empty(lines)
+        let ids = op.ids is v:null ? [] : copy(op.ids)
       elseif op.op ==# 'delete'
         silent call deletebufline(a:bufnr, op.lnum, op.lnum + op.count - 1)
-        if empty(getbufline(a:bufnr, 1, 2)) || getbufline(a:bufnr, 1, '$') == ['']
-          let empty = 1
-        endif
+        call remove(ids, op.lnum - 1, op.lnum + op.count - 2)
+        let empty = empty(ids)
       elseif op.op ==# 'insert'
         call appendbufline(a:bufnr, op.lnum, op.lines)
+        call extend(ids, op.ids, op.lnum)
         if empty
           " (The empty line of an empty buffer is not a status.)
           silent call deletebufline(a:bufnr, '$')
@@ -62,10 +74,12 @@ function! mstdn#internal#apply(bufnr, ops, signs) abort
         endif
       elseif op.op ==# 'set'
         call setbufline(a:bufnr, op.lnum, op.lines)
+        let ids[op.lnum - 1 : op.lnum + len(op.ids) - 2] = op.ids
       endif
     endfor
   finally
     call setbufvar(a:bufnr, 'mstdn_empty', empty)
+    call setbufvar(a:bufnr, 'mstdn_ids', ids)
     call setbufvar(a:bufnr, '&modifiable', 0)
     call setbufvar(a:bufnr, '&modified', 0)
   endtry

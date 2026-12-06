@@ -11,8 +11,8 @@ import (
 	"github.com/gw31415/mstdn.vim/internal/timeline"
 )
 
-// detail(bufnr, lnum) is the status of the line in full, for its popup:
-// {lines, media (the number of attachments), url}.
+// detail(bufnr, id) is the status in full, for its popup: {lines, media
+// (the number of attachments), url}.
 func (p *Plugin) detail(ctx context.Context, params []any) (any, error) {
 	_, s, err := p.statusAt(params)
 	if err != nil {
@@ -27,8 +27,8 @@ func (p *Plugin) detail(ctx context.Context, params []any) (any, error) {
 	return map[string]any{"lines": ls, "media": int64(len(t.Media)), "url": t.URL}, nil
 }
 
-// image(bufnr, lnum, n, request, token) prepares the n-th (from 1) media
-// of the status of the line as imageview.Request asks, and gives it to
+// image(bufnr, id, n, request, token) prepares the n-th (from 1) media
+// of the status as imageview.Request asks, and gives it to
 // mstdn#preview#_image(token, result), or the error to
 // mstdn#preview#_error(token, message).
 func (p *Plugin) image(ctx context.Context, params []any) (any, error) {
@@ -47,17 +47,18 @@ func (p *Plugin) image(ctx context.Context, params []any) (any, error) {
 		return nil, fmt.Errorf("no media %d", n)
 	}
 	m := t.Media[n-1]
-	go func() {
+	p.background(func() error {
 		res, err := p.prepare(m.ImageURL(), req)
 		if err != nil {
 			p.notify("mstdn#preview#_error", token, err.Error())
-			return
+			return nil
 		}
 		p.notify("mstdn#preview#_image", token, map[string]any{
 			"file": res.File, "width": int64(res.Width), "height": int64(res.Height),
 			"cols": int64(res.Cols), "rows": int64(res.Rows),
 		})
-	}()
+		return nil
+	})
 	return nil, nil
 }
 

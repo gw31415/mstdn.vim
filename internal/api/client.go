@@ -38,13 +38,19 @@ func (c *Client) URL(server, path string, query url.Values) string {
 	return u
 }
 
-// StreamingURL is the URL of the streaming API of acc.
+// StreamingURL is the URL of the streaming API of acc (the token goes in
+// the header: StreamingHeader).
 func (c *Client) StreamingURL(acc Account) string {
 	ws := "wss"
 	if c.Scheme == "http" {
 		ws = "ws"
 	}
-	return ws + "://" + acc.Server + "/api/v1/streaming?" + url.Values{"access_token": {acc.Token}}.Encode()
+	return ws + "://" + acc.Server + "/api/v1/streaming"
+}
+
+// StreamingHeader is the header of the request of the streaming API.
+func (c *Client) StreamingHeader(acc Account) http.Header {
+	return http.Header{"Authorization": {"Bearer " + acc.Token}}
 }
 
 // Response is the answer of a server.

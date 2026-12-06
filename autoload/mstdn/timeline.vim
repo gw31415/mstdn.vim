@@ -3,6 +3,7 @@ function! mstdn#timeline#_load(bufnr) abort
   call setbufvar(a:bufnr, '&buftype', 'nofile')
   call setbufvar(a:bufnr, '&swapfile', 0)
   call setbufvar(a:bufnr, 'mstdn_empty', 1)
+  call setbufvar(a:bufnr, 'mstdn_ids', [])
   call setbufvar(a:bufnr, '&filetype', 'mstdn')
   call setbufvar(a:bufnr, '&modifiable', 0)
   execute 'augroup mstdn-timeline-' .. a:bufnr
@@ -24,14 +25,26 @@ function! mstdn#timeline#user(bufnr = bufnr()) abort
   return goda_mstdn#request('user', a:bufnr)
 endfunction
 
+" The id of the item of the line: of a status, or of a LOAD MORE
+" ("loadmore-...").  The line of a status changes as statuses come; its id
+" does not.
+function! mstdn#timeline#id(lnum = line('.'), bufnr = bufnr()) abort
+  let ids = getbufvar(a:bufnr, 'mstdn_ids', [])
+  if a:lnum < 1 || a:lnum > len(ids)
+    throw 'mstdn.vim: line ' .. a:lnum .. ' is not a status'
+  endif
+  return ids[a:lnum - 1]
+endfunction
+
 " The status of the line (the status boosted, of a boost), as Mastodon
 " gives it but the keys of its top level in camelCase.
 function! mstdn#timeline#status(lnum = line('.'), bufnr = bufnr()) abort
-  return goda_mstdn#request('status', a:bufnr, a:lnum)
+  return goda_mstdn#request('status', a:bufnr, mstdn#timeline#id(a:lnum, a:bufnr))
 endfunction
 
+" The id of the status to act on (the status boosted, of a boost).
 function! mstdn#timeline#status_id(lnum = line('.'), bufnr = bufnr()) abort
-  return goda_mstdn#request('statusId', a:bufnr, a:lnum)
+  return goda_mstdn#request('statusId', a:bufnr, mstdn#timeline#id(a:lnum, a:bufnr))
 endfunction
 
 " The parameters a new status of the timeline starts with.
@@ -44,33 +57,36 @@ function! mstdn#timeline#buffers() abort
   return goda_mstdn#request('timelines')
 endfunction
 
-function! s:act(action, lnum, bufnr) abort
+" {action} ("favourite", ...) the status {st} (mstdn#timeline#status()).
+function! s:act(action, st, bufnr) abort
   let user = mstdn#timeline#user(a:bufnr)
-  let id = mstdn#timeline#status_id(a:lnum, a:bufnr)
-  call goda_mstdn#notify('post', user, 'POST', printf('/api/v1/statuses/%s/%s', id, a:action))
+  call goda_mstdn#notify('post', user, 'POST', printf('/api/v1/statuses/%s/%s', a:st.id, a:action))
 endfunction
 
 function! mstdn#timeline#favourite(lnum = line('.'), bufnr = bufnr()) abort
-  call s:act('favourite', a:lnum, a:bufnr)
+  call s:act('favourite', mstdn#timeline#status(a:lnum, a:bufnr), a:bufnr)
 endfunction
 
 function! mstdn#timeline#unfavourite(lnum = line('.'), bufnr = bufnr()) abort
-  call s:act('unfavourite', a:lnum, a:bufnr)
+  call s:act('unfavourite', mstdn#timeline#status(a:lnum, a:bufnr), a:bufnr)
+endfunction
+
+" {key} of the status of the line: favourite it or not, ...
+function! s:toggle(key, on, off, lnum, bufnr) abort
+  let st = mstdn#timeline#status(a:lnum, a:bufnr)
+  call s:act(get(st, a:key, v:false) is v:true ? a:off : a:on, st, a:bufnr)
 endfunction
 
 function! mstdn#timeline#toggle_favourite(lnum = line('.'), bufnr = bufnr()) abort
-  let st = mstdn#timeline#status(a:lnum, a:bufnr)
-  call s:act(get(st, 'favourited', v:false) ? 'unfavourite' : 'favourite', a:lnum, a:bufnr)
+  call s:toggle('favourited', 'favourite', 'unfavourite', a:lnum, a:bufnr)
 endfunction
 
 function! mstdn#timeline#toggle_boost(lnum = line('.'), bufnr = bufnr()) abort
-  let st = mstdn#timeline#status(a:lnum, a:bufnr)
-  call s:act(get(st, 'reblogged', v:false) ? 'unreblog' : 'reblog', a:lnum, a:bufnr)
+  call s:toggle('reblogged', 'reblog', 'unreblog', a:lnum, a:bufnr)
 endfunction
 
 function! mstdn#timeline#toggle_bookmark(lnum = line('.'), bufnr = bufnr()) abort
-  let st = mstdn#timeline#status(a:lnum, a:bufnr)
-  call s:act(get(st, 'bookmarked', v:false) ? 'unbookmark' : 'bookmark', a:lnum, a:bufnr)
+  call s:toggle('bookmarked', 'bookmark', 'unbookmark', a:lnum, a:bufnr)
 endfunction
 
 " The URL of the status of the line.
@@ -93,11 +109,11 @@ endfunction
 
 " Fetch the statuses of the LOAD MORE of the line.
 function! mstdn#timeline#load_more(lnum = line('.'), bufnr = bufnr()) abort
-  call goda_mstdn#notify('loadMore', a:bufnr, a:lnum)
+  call goda_mstdn#notify('loadMore', a:bufnr, mstdn#timeline#id(a:lnum, a:bufnr))
 endfunction
 
 function! mstdn#timeline#is_load_more(lnum = line('.'), bufnr = bufnr()) abort
-  return getbufline(a:bufnr, a:lnum)->get(0, '') =~# 'LOAD MORE'
+  return getbufvar(a:bufnr, 'mstdn_ids', [])->get(a:lnum - 1, '') =~# '^loadmore-'
 endfunction
 
 " <CR>: the LOAD MORE, or the popup of the status.

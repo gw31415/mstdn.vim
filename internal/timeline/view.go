@@ -3,17 +3,21 @@ package timeline
 // Op is a change of the lines of a buffer, which mstdn#internal#apply()
 // makes:
 //
-//	{op: "reset", lines}         all the lines
-//	{op: "delete", lnum, count}  delete count lines from lnum
-//	{op: "insert", lnum, lines}  append lines below lnum (0: at the top)
-//	{op: "set", lnum, lines}     set the lines from lnum
+//	{op: "reset", lines, ids}         all the lines
+//	{op: "delete", lnum, count}       delete count lines from lnum
+//	{op: "insert", lnum, lines, ids}  append lines below lnum (0: at the top)
+//	{op: "set", lnum, lines, ids}     set the lines from lnum
 //
-// Each op is in the line numbers the ops before it left.
+// Each op is in the line numbers the ops before it left. ids are those of
+// the items of the lines, which the buffer keeps too (b:mstdn_ids): the
+// editor asks for a status by its id, not its line, which the plugin may
+// have changed meanwhile.
 type Op struct {
 	Op    string   `json:"op"`
 	Lnum  int      `json:"lnum"`
 	Count int      `json:"count,omitempty"`
-	Lines []string `json:"lines,omitempty"`
+	Lines []string `json:"lines"`
+	IDs   []string `json:"ids"`
 }
 
 // View is what the buffer shows: the ids and the lines of its items, as the
@@ -29,11 +33,11 @@ func (v *View) Sync(t *Timeline) []Op {
 	ids := make([]string, len(t.Items))
 	lines := make([]string, len(t.Items))
 	for i, it := range t.Items {
-		ids[i], lines[i] = it.ID, Line(it)
+		ids[i], lines[i] = it.ID, it.line
 	}
 	ops, ok := diff(v.ids, v.lines, ids, lines)
 	if !v.shown || !ok {
-		ops = []Op{{Op: "reset", Lines: lines}}
+		ops = []Op{{Op: "reset", Lines: lines, IDs: ids}}
 	}
 	v.ids, v.lines, v.shown = ids, lines, true
 	return ops
@@ -61,6 +65,7 @@ func diff(oldIDs, oldLines, newIDs, newLines []string) ([]Op, bool) {
 			case op.Op == "set" && last.Op == "set" && last.Lnum+len(last.Lines) == op.Lnum,
 				op.Op == "insert" && last.Op == "insert" && last.Lnum+len(last.Lines) == op.Lnum:
 				last.Lines = append(last.Lines, op.Lines...)
+				last.IDs = append(last.IDs, op.IDs...)
 				return
 			case op.Op == "delete" && last.Op == "delete" && last.Lnum == op.Lnum:
 				last.Count += op.Count
@@ -73,15 +78,15 @@ func diff(oldIDs, oldLines, newIDs, newLines []string) ([]Op, bool) {
 	for i < len(oldIDs) || j < len(newIDs) {
 		switch {
 		case i < len(oldIDs) && !inNew[oldIDs[i]]:
-			push(Op{Op: "delete", Lnum: line + 1, Count: 1})
+			push(Op{Op: "delete", Lnum: line + 1, Count: 1, Lines: []string{}, IDs: []string{}})
 			i++
 		case j < len(newIDs) && !inOld[newIDs[j]]:
-			push(Op{Op: "insert", Lnum: line, Lines: []string{newLines[j]}})
+			push(Op{Op: "insert", Lnum: line, Lines: []string{newLines[j]}, IDs: []string{newIDs[j]}})
 			line++
 			j++
 		case i < len(oldIDs) && j < len(newIDs) && oldIDs[i] == newIDs[j]:
 			if oldLines[i] != newLines[j] {
-				push(Op{Op: "set", Lnum: line + 1, Lines: []string{newLines[j]}})
+				push(Op{Op: "set", Lnum: line + 1, Lines: []string{newLines[j]}, IDs: []string{newIDs[j]}})
 			}
 			line++
 			i++

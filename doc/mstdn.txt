@@ -1,125 +1,265 @@
-==============================================================================
-*mstdn.vim*                                       Mastodon client for Vim/Neovim
+*mstdn.txt*	Mastodon client for Vim/Neovim
 
-MSTDN.VIM                                                            *mstdn-vim*
-
-This is the documentation for the |mstdn.vim|.
+Author: gw31415
+License: MIT
 
 ==============================================================================
-CONTENTS                                                        *mstdn-contents*
+CONTENTS						*mstdn-contents*
 
-1. INTRODUCTION ................ |mstdn-introduction|
-2. FUNCTIONS ................... |mstdn-functions|
-
-==============================================================================
-INTRODUCTION                                                *mstdn-introduction*
-
-|mstdn.vim| allows users to interact with Mastodon, a social networking service,
-directly from within Vim. It provides a range of functions to post, edit, and
-manage Mastodon content.
-
-==============================================================================
-FUNCTIONS                                                      *mstdn-functions*
-
-mstdn#user#login({server}, {token})                         *mstdn#user#login()*
-
-    Log in a user to Mastodon.
-
-    {server}      Mastodon server URL.
-    {token}       The access token for the user.
-
-mstdn#user#login_users()                              *mstdn#user#login_users()*
-
-    Retrieve a list of logged-in users.
-
-mstdn#user#logout({user})                                  *mstdn#user#logout()*
-
-    Log out the specified user.
-
-    {user}        The username formatted as `[user]@[serveraddr]` to logout.
-
-mstdn#request#post({user}, {dict})                        *mstdn#request#post()*
-
-    Post a new status to Mastodon.
-
-    {user}        The username formatted as `[user]@[serveraddr]` to post the status.
-    {dict}        A dictionary containing the status details.
-
-mstdn#request#edit({dict}, {lnum}, {bufnr})               *mstdn#request#edit()*
-
-    Edit an existing status.
-
-    {dict}        Dictionary with updated status details.
-    {lnum}        Line number of the status in buffer, defaults to current line.
-    {bufnr}       Buffer number, defaults to current buffer.
-
-mstdn#timeline#user({bufnr})                             *mstdn#timeline#user()*
-
-    Display the user's timeline in a buffer.
-
-    {bufnr}       Buffer number, defaults to current buffer.
-
-mstdn#timeline#favourite({lnum}, {bufnr})           *mstdn#timeline#favourite()*
-
-    Favorite a status.
-
-    {lnum}        Line number of the status, defaults to current line.
-    {bufnr}       Buffer number, defaults to current buffer.
-
-mstdn#timeline#unfavourite({lnum}, {bufnr})       *mstdn#timeline#unfavourite()*
-
-    Unfavorite a status.
-
-    {lnum}        Line number of the status, defaults to current line.
-    {bufnr}       Buffer number, defaults to current buffer.
-
-mstdn#timeline#status_id({lnum}, {bufnr})           *mstdn#timeline#status_id()*
-
-    Retrieve the status ID of a specific line.
-
-    {lnum}        Line number of the status, defaults to current line.
-    {bufnr}       Buffer number, defaults to current buffer.
-
-mstdn#timeline#status({lnum}, {bufnr})                 *mstdn#timeline#status()*
-
-    Get the status data in a buffer.
-
-    {lnum}        Line number of the status, defaults to current line.
-    {bufnr}       Buffer number, defaults to current buffer.
-
-mstdn#timeline#reconnect({bufnr})                   *mstdn#timeline#reconnect()*
-
-    Reconnect the timeline stream for the given buffer.
-
-    {bufnr}       Buffer number, defaults to current buffer.
-
-mstdn#timeline#redraw({bufnr})                         *mstdn#timeline#redraw()*
-
-    Redraw the timeline in the specified buffer.
-
-    {bufnr}       Buffer number, defaults to current buffer.
-
-mstdn#timeline#reconnect_all()                  *mstdn#timeline#reconnect_all()*
-
-    Reconnect all timeline streams.
-
-mstdn#timeline#load_more({lnum}, {bufnr})           *mstdn#timeline#load_more()*
-
-    Load more statuses in the timeline.
-
-    {lnum}        Line number of the status, defaults to current line.
-    {bufnr}       Buffer number, defaults to current buffer.
-
-mstdn#timeline#buffers()                              *mstdn#timeline#buffers()*
-
-    List all buffers' bufnr currently streaming timelines.
-
-mstdn#timeline#status_defaults({bufnr})       *mstdn#timeline#status_defaults()*
-
-    Generate the default value of CreateStatusParams according to the
-    timeline.
-
-    {bufnr}       Buffer number, defaults to current buffer.
+1. INTRODUCTION ..................... |mstdn-introduction|
+2. REQUIREMENTS ..................... |mstdn-requirements|
+3. USAGE ............................ |mstdn-usage|
+4. TIMELINE ......................... |mstdn-timeline|
+5. POPUP AND IMAGES ................. |mstdn-popup|
+6. MAPPINGS ......................... |mstdn-mappings|
+7. OPTIONS .......................... |mstdn-options|
+8. FUNCTIONS ........................ |mstdn-functions|
+9. HIGHLIGHTS ....................... |mstdn-highlights|
 
 ==============================================================================
-vim:tw=100:ts=8:ft=help:norl:
+1. INTRODUCTION					*mstdn-introduction* *mstdn.vim*
+
+mstdn.vim is a Mastodon client. A timeline is a buffer you |:edit|, and
+its statuses come in real time. The binary of mstdn.vim (in Go) runs on
+goda.vim: it keeps the timelines and their connections, and sends Vim only
+the lines that change.
+
+==============================================================================
+2. REQUIREMENTS						*mstdn-requirements*
+
+- Vim 9.1 or newer, or Neovim 0.11 or newer
+- goda.vim: https://github.com/Shougo/goda.vim
+- Go 1.26 or newer. goda.vim builds the binary the first time it is needed;
+  `:call goda_mstdn#build()` builds it again.
+
+==============================================================================
+3. USAGE						*mstdn-usage*
+
+Log in with an access token (the settings of your server, "Development"): >
+
+	:call mstdn#user#login('mstdn.jp', 'uve5PPpXih64o...')
+<
+The tokens are kept in plain text, readable only by you, in
+`$XDG_CACHE_HOME/mstdn.vim/users.json` (`~/.cache/mstdn.vim/users.json`).
+
+Then open a timeline (|mstdn-timeline|): >
+
+	:edit mstdn://alice@mstdn.jp/home
+<
+Post: >
+
+	:call mstdn#request#post('alice@mstdn.jp', #{status: 'Hello, world!'})
+<
+or with mstdn-editor.vim (https://github.com/gw31415/mstdn-editor.vim).
+
+==============================================================================
+4. TIMELINE						*mstdn-timeline*
+
+						*mstdn-url*
+	mstdn://{user}@{server}/home		home timeline
+	mstdn://{user}@{server}/public		global timeline
+	mstdn://{user}@{server}/public/media	global media timeline
+	mstdn://{user}@{server}/public/tag/{tag}	global hashtag timeline
+	mstdn://{user}@{server}/local		local timeline
+	mstdn://{user}@{server}/local/media	local media timeline
+	mstdn://{user}@{server}/local/tag/{tag}	local hashtag timeline
+	mstdn://{user}@{server}/remote		remote timeline
+	mstdn://{user}@{server}/remote/media	remote media timeline
+
+A line is a status, the newest first: >
+
+	12:34 @gw31415         ↻ ↳ Hello #vim [2 img] (edited) (↻ @shougo)
+<
+The time (the date, for a status of another day), the author, `↻` (a
+boost, by the user at the end), `↳` (a reply), the content in one line,
+the media and "(edited)". A status with a content warning shows `CW: ...`
+only; the popup shows the rest. The sign column shows your favourites
+(`▸`) and boosts (`↻`).
+
+The 20 latest statuses come first, and "LOAD MORE" below them loads the
+older ones. A "LOAD MORE" also comes where statuses may be missing: after
+the connection came back, the statuses of while it was lost are loaded up
+to it.
+
+The connection is checked every 30 seconds, and connected again when it is
+lost. Wiping out the buffer (|:bwipeout|) closes the timeline.
+
+==============================================================================
+5. POPUP AND IMAGES					*mstdn-popup*
+
+|mstdn#preview#open()| (`K`) shows the status in full under the cursor: the
+author, the time, the content warning and the content, the counts, the
+media and the URL. It closes when the cursor moves.
+
+The images of the status are shown next to it, in the way
+|g:mstdn#image_backend| chooses:
+
+	vim	the image popups of Vim (|+image|)
+	nvim	vim.ui.img of Neovim (0.13 and newer)
+	kitty	the kitty graphics protocol (kitty, Ghostty, WezTerm,
+		Konsole...), written to the terminal by mstdn.vim
+	none	no images: their descriptions only
+
+"auto" chooses the first that works. In tmux it is "none": tmux does not
+pass the images through.
+
+==============================================================================
+6. MAPPINGS						*mstdn-mappings*
+
+In a timeline (unless |g:mstdn_no_default_mappings|):
+
+	<CR>		LOAD MORE, or the popup of the status
+	K		the popup of the status (open / close)
+	<C-j> <C-k>	the next / previous image in the popup
+	<C-d> <C-u>	scroll the popup, while it is open
+	f		favourite / unfavourite
+	B		boost / unboost
+	gx		open the status in the browser
+	yu		yank the URL of the status
+	<C-r>		reconnect
+	G		the end, and the statuses older than it
+
+==============================================================================
+7. OPTIONS						*mstdn-options*
+
+g:mstdn#image_backend				*g:mstdn#image_backend*
+	"auto" (default), "vim", "nvim", "kitty" or "none". |mstdn-popup|
+
+g:mstdn#cell_pixels				*g:mstdn#cell_pixels*
+	The size of a cell of the screen in pixels, [width, height]. By
+	default from |getcellpixels()|, else [8, 16].
+
+g:mstdn#image_max_cols				*g:mstdn#image_max_cols*
+g:mstdn#image_max_rows				*g:mstdn#image_max_rows*
+	The most columns (default 60) and lines (default 20) of an image.
+
+g:mstdn#popup_width				*g:mstdn#popup_width*
+	The width of the popup (default 78).
+
+g:mstdn_no_default_mappings			*g:mstdn_no_default_mappings*
+	1: no mappings of |mstdn-mappings|.
+
+==============================================================================
+8. FUNCTIONS						*mstdn-functions*
+
+{user} is "{username}@{server}". {lnum} is a line of the timeline {bufnr}
+(the current line and buffer by default).
+
+mstdn#user#login({server}, {token})			*mstdn#user#login()*
+	Log in with the access token {token}. The timelines of the user
+	open take the new token.
+
+mstdn#user#login_users()				*mstdn#user#login_users()*
+	The users logged in: a List of {user}.
+
+mstdn#user#logout({user})				*mstdn#user#logout()*
+	Log out {user}, and close their timelines.
+
+mstdn#request#post({user}, {dict})			*mstdn#request#post()*
+	Post a status. {dict} is its parameters:
+	https://docs.joinmastodon.org/methods/statuses/#form-data-parameters
+
+mstdn#request#edit({dict} [, {lnum} [, {bufnr}]])	*mstdn#request#edit()*
+	Edit the status of the line with the parameters {dict}.
+
+mstdn#request#rest({user}, {endpoint} [, {method} [, {body}]])
+							*mstdn#request#rest()*
+	Call {endpoint} ("/api/v1/...") of the REST API with {method}
+	("GET" by default) and the JSON {body}, and return the answer. A
+	status in the answer is updated in the timelines.
+
+mstdn#request#upload_attachment({user}, {src})
+					*mstdn#request#upload_attachment()*
+	Upload an image and return the id of the media, for "media_ids".
+	{src} is "clipboard", a file, a URL, or a |List| of bytes.
+
+mstdn#timeline#user([{bufnr}])				*mstdn#timeline#user()*
+	The {user} of the timeline.
+
+mstdn#timeline#id([{lnum} [, {bufnr}]])			*mstdn#timeline#id()*
+	The id of the item of the line: the id of the status, or
+	"loadmore-..." for a LOAD MORE. Unlike the line, it does not change
+	as statuses come.
+
+mstdn#timeline#status([{lnum} [, {bufnr}]])		*mstdn#timeline#status()*
+	The status of the line as Mastodon gives it, the keys of its top
+	level in camelCase. Of a boost, the status boosted.
+
+mstdn#timeline#status_id([{lnum} [, {bufnr}]])	*mstdn#timeline#status_id()*
+	The id of the status of the line (of a boost, the status boosted).
+
+mstdn#timeline#url([{lnum} [, {bufnr}]])		*mstdn#timeline#url()*
+	The URL of the status of the line.
+
+mstdn#timeline#browse([{lnum} [, {bufnr}]])		*mstdn#timeline#browse()*
+	Open the URL of the status of the line in the browser.
+
+mstdn#timeline#favourite([{lnum} [, {bufnr}]])	*mstdn#timeline#favourite()*
+mstdn#timeline#unfavourite([{lnum} [, {bufnr}]])
+						*mstdn#timeline#unfavourite()*
+mstdn#timeline#toggle_favourite([{lnum} [, {bufnr}]])
+					*mstdn#timeline#toggle_favourite()*
+mstdn#timeline#toggle_boost([{lnum} [, {bufnr}]])
+					*mstdn#timeline#toggle_boost()*
+mstdn#timeline#toggle_bookmark([{lnum} [, {bufnr}]])
+					*mstdn#timeline#toggle_bookmark()*
+	Favourite, boost or bookmark the status of the line, or undo it.
+
+mstdn#timeline#load_more([{lnum} [, {bufnr}]])	*mstdn#timeline#load_more()*
+	Load the statuses of the LOAD MORE of the line.
+
+mstdn#timeline#is_load_more([{lnum} [, {bufnr}]])
+					*mstdn#timeline#is_load_more()*
+	Whether the line is a LOAD MORE.
+
+mstdn#timeline#enter([{lnum}])				*mstdn#timeline#enter()*
+	LOAD MORE, or the popup of the status (<CR>).
+
+mstdn#timeline#reconnect([{bufnr}])		*mstdn#timeline#reconnect()*
+	Connect the timeline again now.
+
+mstdn#timeline#reconnect_all()			*mstdn#timeline#reconnect_all()*
+	Connect all the timelines again now.
+
+mstdn#timeline#redraw([{bufnr}])			*mstdn#timeline#redraw()*
+	Draw the timeline again.
+
+mstdn#timeline#buffers()				*mstdn#timeline#buffers()*
+	The buffers of the timelines: a List of buffer numbers.
+
+mstdn#timeline#status_defaults([{bufnr}])
+					*mstdn#timeline#status_defaults()*
+	The parameters a new status of the timeline starts with (the tag,
+	for a hashtag timeline).
+
+mstdn#preview#open([{lnum}])				*mstdn#preview#open()*
+mstdn#preview#toggle([{lnum}])			*mstdn#preview#toggle()*
+mstdn#preview#close()					*mstdn#preview#close()*
+	Open, open or close, close the popup of the status. |mstdn-popup|
+
+mstdn#preview#next({delta})				*mstdn#preview#next()*
+	Show the next ({delta} 1) or previous (-1) image.
+
+mstdn#preview#scroll({delta})				*mstdn#preview#scroll()*
+	Scroll the popup by {delta} lines. Returns 0 when it is not open.
+
+mstdn#preview#is_open()				*mstdn#preview#is_open()*
+	Whether the popup is open.
+
+mstdn#preview#backend()				*mstdn#preview#backend()*
+	The image backend used: "vim", "nvim", "kitty" or "none".
+
+==============================================================================
+9. HIGHLIGHTS						*mstdn-highlights*
+
+MstdnFavourited		the sign of a favourite
+MstdnBoosted		the sign of a boost
+MstdnPopup		the popup (Normal by default)
+MstdnPopupBorder	its border (Comment by default)
+
+The lines of a timeline: MstdnTime, MstdnAuthor, MstdnMarks, MstdnCW,
+MstdnMention, MstdnHashtag, MstdnURL, MstdnMedia, MstdnEdited,
+MstdnBoostedBy and MstdnLoadMore (syntax/mstdn.vim).
+
+==============================================================================
+vim:tw=78:ts=8:noet:ft=help:norl:

@@ -27,12 +27,13 @@ type editor struct {
 	mu    sync.Mutex
 	calls []string
 	bufs  map[int][]string
+	ids   map[int][]string
 	signs map[int]string
 	last  map[string][]any
 }
 
 func newEditor() *editor {
-	return &editor{bufs: map[int][]string{}, signs: map[int]string{}, last: map[string][]any{}}
+	return &editor{bufs: map[int][]string{}, ids: map[int][]string{}, signs: map[int]string{}, last: map[string][]any{}}
 }
 
 func (e *editor) Meta() sdk.Meta { return sdk.Meta{Host: "vim"} }
@@ -51,20 +52,27 @@ func (e *editor) Notify(ctx context.Context, fn string, args ...any) error {
 		e.calls = append(e.calls, fmt.Sprint(args...))
 	case "mstdn#internal#apply":
 		bufnr := args[0].(int)
-		lines := e.bufs[bufnr]
+		lines, ids := e.bufs[bufnr], e.ids[bufnr]
 		for _, op := range args[1].([]timeline.Op) {
 			switch op.Op {
 			case "reset":
 				lines = append([]string(nil), op.Lines...)
+				ids = append([]string(nil), op.IDs...)
 			case "delete":
 				lines = append(lines[:op.Lnum-1:op.Lnum-1], lines[op.Lnum-1+op.Count:]...)
+				ids = append(ids[:op.Lnum-1:op.Lnum-1], ids[op.Lnum-1+op.Count:]...)
 			case "insert":
 				lines = append(lines[:op.Lnum:op.Lnum], append(append([]string(nil), op.Lines...), lines[op.Lnum:]...)...)
+				ids = append(ids[:op.Lnum:op.Lnum], append(append([]string(nil), op.IDs...), ids[op.Lnum:]...)...)
 			case "set":
 				copy(lines[op.Lnum-1:], op.Lines)
+				copy(ids[op.Lnum-1:], op.IDs)
 			}
 		}
-		e.bufs[bufnr] = lines
+		if len(ids) != len(lines) {
+			panic(fmt.Sprintf("%d ids for %d lines", len(ids), len(lines)))
+		}
+		e.bufs[bufnr], e.ids[bufnr] = lines, ids
 		e.signs[bufnr] = fmt.Sprint(args[2])
 	}
 	return nil
@@ -74,6 +82,13 @@ func (e *editor) lines(bufnr int) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]string(nil), e.bufs[bufnr]...)
+}
+
+// id is the id of the item of the line, as mstdn#timeline#id() gives it.
+func (e *editor) id(bufnr, lnum int) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.ids[bufnr][lnum-1]
 }
 
 func (e *editor) messages() string {
@@ -125,9 +140,9 @@ func TestPlugin(t *testing.T) {
 	waitFor(t, "the stream", func() bool { return srv.Streams() == 1 })
 
 	// LOAD MORE: the 10 older ones, and it goes once there are no more.
-	call("loadMore", int64(3), int64(21))
+	call("loadMore", int64(3), e.id(3, 21))
 	waitFor(t, "loadMore", func() bool { return len(e.lines(3)) == 31 })
-	call("loadMore", int64(3), int64(31))
+	call("loadMore", int64(3), e.id(3, 31))
 	waitFor(t, "the end", func() bool { return len(e.lines(3)) == 30 })
 
 	// The stream.
@@ -137,20 +152,23 @@ func TestPlugin(t *testing.T) {
 	waitFor(t, "delete", func() bool { return len(e.lines(3)) == 30 && !strings.Contains(e.lines(3)[1], "status 30") })
 
 	// The status of a line.
-	s, err := call("status", int64(3), int64(1))
+	s, err := call("status", int64(3), e.id(3, 1))
 	if err != nil || s.(map[string]any)["inReplyToId"] != nil || s.(map[string]any)["account"].(map[string]any)["display_name"] != "Bob" {
 		t.Fatalf("%v %v", s, err)
 	}
-	if id, _ := call("statusId", int64(3), int64(2)); id != "29" {
+	if id, _ := call("statusId", int64(3), e.id(3, 2)); id != "29" {
 		t.Fatalf("%v", id)
 	}
 	if u, _ := call("user", int64(3)); u != user {
 		t.Fatal(u)
 	}
+	if _, err := call("status", int64(3), "nonexistent"); err == nil {
+		t.Fatal("no error for an unknown id")
+	}
 	if _, err := call("user", int64(4)); err == nil {
 		t.Fatal("no error for buffer 4")
 	}
-	d, err := call("detail", int64(3), int64(2))
+	d, err := call("detail", int64(3), e.id(3, 2))
 	if err != nil || !strings.Contains(fmt.Sprint(d), "status 29") {
 		t.Fatal(d, err)
 	}
@@ -170,12 +188,13 @@ func TestPlugin(t *testing.T) {
 	// Post and edit send their bodies.
 	call("post", user, "POST", "/api/v1/statuses", map[string]any{"status": "hi"})
 	call("post", user, "PUT", "/api/v1/statuses/29", map[string]any{"status": "edited"})
-	srv.Mu().Lock()
-	got := strings.Join(srv.Requests, "\n")
-	srv.Mu().Unlock()
-	if !strings.Contains(got, `POST /api/v1/statuses {"status":"hi"}`) || !strings.Contains(got, `PUT /api/v1/statuses/29 {"status":"edited"}`) {
-		t.Fatalf("%s", got)
-	}
+	// (In the background: they do not keep the editor waiting.)
+	waitFor(t, "post and edit", func() bool {
+		srv.Mu().Lock()
+		got := strings.Join(srv.Requests, "\n")
+		srv.Mu().Unlock()
+		return strings.Contains(got, `POST /api/v1/statuses {"status":"hi"}`) && strings.Contains(got, `PUT /api/v1/statuses/29 {"status":"edited"}`)
+	})
 
 	// The connection lost: connected again, the latest fetched behind a
 	// LOAD MORE (that goes once they reach those of the timeline).

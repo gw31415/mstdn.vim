@@ -72,12 +72,31 @@ func Fit(w, h int, r Request) (pw, ph, cols, rows int) {
 	return pw, ph, cols, rows
 }
 
+// MaxPixels is the most pixels of an image decoded.
+const MaxPixels = 50_000_000
+
+// decode decodes an image, if not too large.
+func decode(data []byte) (image.Image, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("cannot decode the image: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > MaxPixels {
+		return nil, fmt.Errorf("the image is too large: %dx%d", cfg.Width, cfg.Height)
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("cannot decode the image: %w", err)
+	}
+	return img, nil
+}
+
 // Prepare decodes data, scales it and writes it for r.Backend to a file of
 // dir.
 func Prepare(data []byte, r Request, dir string) (Result, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
+	src, err := decode(data)
 	if err != nil {
-		return Result{}, fmt.Errorf("cannot decode the image: %w", err)
+		return Result{}, err
 	}
 	b := src.Bounds()
 	if b.Dx() == 0 || b.Dy() == 0 {

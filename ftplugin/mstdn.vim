@@ -20,6 +20,9 @@ nnoremap <buffer><silent><nowait> B <Cmd>call mstdn#timeline#toggle_boost()<CR>
 nnoremap <buffer><silent> gx <Cmd>call mstdn#timeline#browse()<CR>
 nnoremap <buffer><silent> yu <Cmd>call setreg(v:register, mstdn#timeline#url())<CR>
 nnoremap <buffer><silent> <C-r> <Cmd>call mstdn#timeline#reconnect()<CR>
+" The popup scrolls while it is open.
+nnoremap <buffer><silent><expr> <C-d> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#scroll(5)<CR>' : '<C-d>'
+nnoremap <buffer><silent><expr> <C-u> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#scroll(-5)<CR>' : '<C-u>'
 " G: the end, and the statuses older than it.
 nnoremap <buffer><silent><expr> G mstdn#timeline#is_load_more(line('$'))
       \ ? 'G<Cmd>call mstdn#timeline#load_more(line("$"))<CR>' : 'G'
@@ -27,3 +30,4 @@ let b:undo_ftplugin ..= ' | silent! nunmap <buffer> <CR> | silent! nunmap <buffe
       \ .. ' | silent! nunmap <buffer> <C-j> | silent! nunmap <buffer> <C-k>'
       \ .. ' | silent! nunmap <buffer> f | silent! nunmap <buffer> B | silent! nunmap <buffer> gx'
       \ .. ' | silent! nunmap <buffer> yu | silent! nunmap <buffer> <C-r> | silent! nunmap <buffer> G'
+      \ .. ' | silent! nunmap <buffer> <C-d> | silent! nunmap <buffer> <C-u>'

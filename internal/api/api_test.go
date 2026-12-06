@@ -40,7 +40,7 @@ func TestParseURI(t *testing.T) {
 
 func TestText(t *testing.T) {
 	for in, want := range map[string]string{
-		`<p>a<br>b</p><p>c</p>`: "a\nb\n\nc",
+		`<p>a<br>b</p><p>c</p>`:    "a\nb\n\nc",
 		`<p>&lt;tag&gt; &amp;</p>`: "<tag> &",
 		`<p><a href="https://x.example/abcdef"><span class="invisible">https://</span><span class="ellipsis">x.example/ab</span><span class="invisible">cdef</span></a></p>`: "x.example/ab…",
 	} {

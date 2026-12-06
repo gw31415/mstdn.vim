@@ -186,7 +186,7 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/v1/streaming" {
-		if r.URL.Query().Get("access_token") != Token {
+		if r.Header.Get("Authorization") != "Bearer "+Token && r.URL.Query().Get("access_token") != Token {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

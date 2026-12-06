@@ -21,14 +21,21 @@ function! mstdn#preview#backend() abort
   if b !=# 'auto'
     return b
   endif
+  " tmux does not pass the images through (without allow-passthrough,
+  " and even with it they do not follow the panes).
+  if !empty($TMUX) && !has('gui_running')
+    return 'none'
+  endif
   if has('nvim')
-    if luaeval('vim.ui.img ~= nil')
+    if luaeval('vim.ui ~= nil and vim.ui.img ~= nil')
       return 'nvim'
     endif
-  elseif has('image') && (has('gui_running') || !exists('&imageprotocol') || &imageprotocol !=# 'none')
+  elseif (has('image') || has('image_popup'))
+        \ && (!exists('v:imagebackend') || v:imagebackend !=# 'none')
+        \ && (has('gui_running') || !exists('&imageprotocol') || &imageprotocol !=# 'none')
     return 'vim'
   endif
-  if has('gui_running') || !empty($TMUX)
+  if has('gui_running')
     return 'none'
   endif
   if !empty($KITTY_WINDOW_ID) || !empty($GHOSTTY_RESOURCES_DIR) || !empty($WEZTERM_EXECUTABLE)
@@ -58,8 +65,13 @@ function! mstdn#preview#is_open() abort
   return !empty(s:p)
 endfunction
 
+" The id of the status of the line, or '' (an empty timeline).
+function! s:id(lnum) abort
+  return get(get(b:, 'mstdn_ids', []), a:lnum - 1, '')
+endfunction
+
 function! mstdn#preview#toggle(lnum = line('.')) abort
-  if !empty(s:p) && s:p.bufnr == bufnr() && s:p.lnum == a:lnum
+  if !empty(s:p) && s:p.bufnr == bufnr() && s:p.id ==# s:id(a:lnum)
     call mstdn#preview#close()
   else
     call mstdn#preview#open(a:lnum)
@@ -69,13 +81,19 @@ endfunction
 " Open the popup of the status of the line {lnum}.
 function! mstdn#preview#open(lnum = line('.')) abort
   call mstdn#preview#close()
-  let detail = goda_mstdn#request('detail', bufnr(), a:lnum)
-  let s:p = #{bufnr: bufnr(), lnum: a:lnum, media: detail.media, index: 0,
+  let id = s:id(a:lnum)
+  if empty(id) || id =~# '^loadmore-'
+    return
+  endif
+  let detail = goda_mstdn#request('detail', bufnr(), id)
+  let s:p = #{bufnr: bufnr(), id: id, curpos: getcurpos(), winid: win_getid(),
+        \ media: detail.media, index: 0,
         \ backend: mstdn#preview#backend(), text: 0, image: 0, kitty: 0, img: 0}
   let s:p.text = s:open_text(detail.lines)
   augroup mstdn-preview
     autocmd!
-    autocmd CursorMoved,CursorMovedI,InsertEnter,BufLeave,VimResized,WinLeave * call mstdn#preview#close()
+    autocmd CursorMoved,CursorMovedI * call s:moved()
+    autocmd InsertEnter,BufLeave,VimResized,WinLeave * call mstdn#preview#close()
     execute 'autocmd WinScrolled' win_getid() 'call mstdn#preview#close()'
   augroup END
   if detail.media > 0 && s:p.backend !=# 'none'
@@ -93,6 +111,31 @@ function! mstdn#preview#next(delta) abort
     return
   endif
   call mstdn#preview#show_image((s:p.index - 1 + a:delta + s:p.media) % s:p.media + 1)
+endfunction
+
+" Close the popup when the cursor really moved (not on the events that
+" opening a window or scrolling the popup causes).
+function! s:moved() abort
+  if !empty(s:p) && (win_getid() != s:p.winid || getcurpos() != s:p.curpos)
+    call mstdn#preview#close()
+  endif
+endfunction
+
+" Scroll the text of the popup by {delta} lines. Returns whether it is open.
+function! mstdn#preview#scroll(delta) abort
+  if empty(s:p) || s:p.text == 0
+    return 0
+  endif
+  if has('nvim')
+    let key = a:delta > 0 ? "\<C-e>" : "\<C-y>"
+    call win_execute(s:p.text, 'normal! ' .. abs(a:delta) .. key)
+  else
+    let pos = popup_getpos(s:p.text)
+    let last = line('$', s:p.text)
+    let first = max([1, min([pos.firstline + a:delta, last - pos.core_height + 1])])
+    call popup_setoptions(s:p.text, #{firstline: first})
+  endif
+  return 1
 endfunction
 
 function! mstdn#preview#close() abort
@@ -253,7 +296,7 @@ function! mstdn#preview#show_image(n) abort
   let s:kitty_id += 1
   let req = #{backend: s:p.backend, maxCols: room[3], maxRows: room[2],
         \ cellWidth: cell[0], cellHeight: cell[1], kittyId: s:kitty_id}
-  call goda_mstdn#notify('image', s:p.bufnr, s:p.lnum, a:n, req, s:token)
+  call goda_mstdn#notify('image', s:p.bufnr, s:p.id, a:n, req, s:token)
 endfunction
 
 function! mstdn#preview#_error(token, msg) abort
@@ -279,19 +322,21 @@ function! mstdn#preview#_image(token, res) abort
             \ border: [], borderchars: s:border(), title: title,
             \ borderhighlight: ['MstdnPopupBorder'], zindex: 201,
             \ })
-      return
+    else
+      let s:p.image = s:open_blank(line, col, a:res.rows, a:res.cols, title)
+      redraw
+      let [row, c] = s:inner(s:p.image)
+      if s:p.backend ==# 'nvim'
+        let s:p.img = luaeval('vim.ui.img.set(vim.fn.readblob(_A[1]), {row = _A[2], col = _A[3], width = _A[4], height = _A[5], zindex = 250})',
+              \ [a:res.file, row, c, a:res.cols, a:res.rows])
+      elseif s:p.backend ==# 'kitty'
+        let seq = join(readfile(a:res.file, 'b'), "\n")
+        let s:p.kitty = matchstr(seq, 'i=\zs\d\+')
+        call s:write_term("\e7" .. printf("\e[%d;%dH", row, c) .. seq .. "\e8")
+      endif
     endif
-    let s:p.image = s:open_blank(line, col, a:res.rows, a:res.cols, title)
-    redraw
-    let [row, c] = s:inner(s:p.image)
-    if s:p.backend ==# 'nvim'
-      let s:p.img = luaeval('vim.ui.img.set(vim.fn.readblob(_A[1]), {row = _A[2], col = _A[3], width = _A[4], height = _A[5], zindex = 250})',
-            \ [a:res.file, row, c, a:res.cols, a:res.rows])
-    elseif s:p.backend ==# 'kitty'
-      let seq = join(readfile(a:res.file, 'b'), "\n")
-      let s:p.kitty = matchstr(seq, 'i=\zs\d\+')
-      call s:write_term("\e7" .. printf("\e[%d;%dH", row, c) .. seq .. "\e8")
-    endif
+  catch
+    call mstdn#internal#msg('image: ' .. v:exception, 'ERROR')
   finally
     call delete(a:res.file)
   endtry
