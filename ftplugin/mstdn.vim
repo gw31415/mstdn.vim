@@ -1,10 +1,28 @@
-call denops#notify("mstdn", "loadBuffer", [])
-au BufDelete <buffer> call denops#notify("mstdn", "deleteBuffer", [str2nr(expand("<abuf>"))])
+if exists('b:did_ftplugin')
+  finish
+endif
+let b:did_ftplugin = 1
 
-setl bt=nofile noswf noma nowrap
+setlocal nowrap nolist nospell nonumber norelativenumber
+setlocal signcolumn=yes scrolloff=0 cursorline
+let b:undo_ftplugin = 'setlocal wrap< list< spell< number< relativenumber< signcolumn< scrolloff< cursorline<'
 
-sign define fav text=▸ texthl=MstdnFavourite
-autocmd ColorScheme * highlight link Author Comment
-autocmd ColorScheme * highlight link MstdnLoadMore WildMenu
-autocmd ColorScheme * highlight MstdnFavourite ctermfg=217 gui=bold guifg=#e86671
-doautocmd ColorScheme
+if get(g:, 'mstdn_no_default_mappings', 0)
+  finish
+endif
+
+nnoremap <buffer><silent> <CR> <Cmd>call mstdn#timeline#enter()<CR>
+nnoremap <buffer><silent> K <Cmd>call mstdn#preview#toggle()<CR>
+nnoremap <buffer><silent> <C-j> <Cmd>call mstdn#preview#next(1)<CR>
+nnoremap <buffer><silent> <C-k> <Cmd>call mstdn#preview#next(-1)<CR>
+nnoremap <buffer><silent><nowait> f <Cmd>call mstdn#timeline#toggle_favourite()<CR>
+nnoremap <buffer><silent><nowait> B <Cmd>call mstdn#timeline#toggle_boost()<CR>
+nnoremap <buffer><silent> gx <Cmd>call mstdn#timeline#browse()<CR>
+nnoremap <buffer><silent> yu <Cmd>call setreg(v:register, mstdn#timeline#url())<CR>
+nnoremap <buffer><silent> <C-r> <Cmd>call mstdn#timeline#reconnect()<CR>
+nnoremap <buffer><silent><expr> G line('.') == line('$') && mstdn#timeline#is_load_more(line('$'))
+      \ ? '<Cmd>call mstdn#timeline#load_more(line("$"))<CR>' : 'G'
+let b:undo_ftplugin ..= ' | silent! nunmap <buffer> <CR> | silent! nunmap <buffer> K'
+      \ .. ' | silent! nunmap <buffer> <C-j> | silent! nunmap <buffer> <C-k>'
+      \ .. ' | silent! nunmap <buffer> f | silent! nunmap <buffer> B | silent! nunmap <buffer> gx'
+      \ .. ' | silent! nunmap <buffer> yu | silent! nunmap <buffer> <C-r> | silent! nunmap <buffer> G'
