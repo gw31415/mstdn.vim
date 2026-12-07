@@ -116,6 +116,29 @@ function! mstdn#timeline#is_load_more(lnum = line('.'), bufnr = bufnr()) abort
   return getbufvar(a:bufnr, 'mstdn_ids', [])->get(a:lnum - 1, '') =~# '^loadmore-'
 endfunction
 
+" Run mstdn#timeline#{name}() from a mapping: on a line that is not a
+" status (a LOAD MORE, an empty timeline) or on an error, a message of one
+" line instead of an exception.
+function! mstdn#timeline#map(name, ...) abort
+  if a:name !=# 'enter' && a:name !=# 'load_more'
+        \ && get(b:, 'mstdn_ids', [])->get(line('.') - 1, 'loadmore-') =~# '^loadmore-'
+    call mstdn#internal#msg('not a status', 'WARN')
+    return
+  endif
+  try
+    call call('mstdn#timeline#' .. a:name, a:000)
+  catch
+    call mstdn#internal#msg(substitute(v:exception, '^\%(Vim\%((\a\+)\)\=:\)\=\%(goda: \)\=', '', ''), 'ERROR')
+  endtry
+endfunction
+
+" yu: yank the URL of the status of the line.
+function! mstdn#timeline#yank_url(reg = v:register) abort
+  let url = mstdn#timeline#url()
+  call setreg(a:reg, url)
+  echo 'Yanked: ' .. url
+endfunction
+
 " <CR>: the LOAD MORE, or the popup of the status.
 function! mstdn#timeline#enter(lnum = line('.')) abort
   if mstdn#timeline#is_load_more(a:lnum)

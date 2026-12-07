@@ -24,5 +24,6 @@ highlight default link MstdnHashtag Statement
 highlight default link MstdnURL Underlined
 highlight default link MstdnMedia Type
 highlight default link MstdnEdited Comment
+highlight default link MstdnBoostedBy Special
 
 let b:current_syntax = 'mstdn'

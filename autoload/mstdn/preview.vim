@@ -153,7 +153,8 @@ function! mstdn#preview#scroll(delta) abort
   else
     let pos = popup_getpos(s:p.text)
     let last = line('$', s:p.text)
-    let first = max([1, min([pos.firstline + a:delta, last - pos.core_height + 1])])
+    " (Not last - height: the lines wrap.)
+    let first = max([1, min([pos.firstline + a:delta, last])])
     call popup_setoptions(s:p.text, #{firstline: first})
   endif
   if s:p.thumbs > 0
