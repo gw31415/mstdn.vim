@@ -58,6 +58,13 @@ function! s:cell() abort
       return c
     endif
   endif
+  if has('nvim')
+    let c = luaeval('require("mstdn.cell").pixels()')
+    if type(c) == v:t_list && len(c) == 2 && c[0] > 0 && c[1] > 0
+      return c
+    endif
+  endif
+  " A guess.  g:mstdn#cell_pixels sets it.
   return [8, 16]
 endfunction
 

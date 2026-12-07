@@ -127,7 +127,11 @@ g:mstdn#image_backend				*g:mstdn#image_backend*
 
 g:mstdn#cell_pixels				*g:mstdn#cell_pixels*
 	The size of a cell of the screen in pixels, [width, height]. By
-	default from |getcellpixels()|, else [8, 16].
+	default from |getcellpixels()| (Vim), or the pixel size of the
+	terminal (Neovim, with LuaJIT), else [8, 16]. An image takes the
+	cells its pixels fill (at most |g:mstdn#image_max_cols| x
+	|g:mstdn#image_max_rows|, and the room on the screen), keeping its
+	shape.
 
 g:mstdn#image_max_cols				*g:mstdn#image_max_cols*
 g:mstdn#image_max_rows				*g:mstdn#image_max_rows*
