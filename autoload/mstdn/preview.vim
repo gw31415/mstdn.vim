@@ -39,7 +39,7 @@ function! mstdn#preview#backend() abort
     return 'none'
   endif
   if !empty($KITTY_WINDOW_ID) || !empty($GHOSTTY_RESOURCES_DIR) || !empty($WEZTERM_EXECUTABLE)
-        \ || $TERM =~# 'kitty\|ghostty' || $TERM_PROGRAM =~? 'wezterm\|ghostty'
+        \ || $TERM =~# 'kitty\|ghostty' || $TERM_PROGRAM =~? 'wezterm\|ghostty\|^rex$'
         \ || !empty($KONSOLE_VERSION)
     return 'kitty'
   endif
@@ -347,7 +347,12 @@ function! mstdn#preview#_image(token, res) abort
 endfunction
 
 function! s:write_term(s) abort
-  if has('nvim')
+  if exists('*nvim_ui_send')
+    " Neovim 0.12+: written by the UI, in order with the redraws (the
+    " float is drawn first; and a sequence cut by the redraw of the UI
+    " would not show).
+    call nvim_ui_send(a:s)
+  elseif has('nvim')
     call chansend(v:stderr, a:s)
   else
     call echoraw(a:s)
