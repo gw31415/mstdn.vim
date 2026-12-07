@@ -3,9 +3,8 @@
 " Show a message. {level} is "INFO", "WARN" or "ERROR".
 function! mstdn#internal#msg(msg, level) abort
   if has('nvim')
-    let level = a:level ==# 'INFO' ? v:lua.vim.log.levels.INFO
-          \ : a:level ==# 'WARN' ? v:lua.vim.log.levels.WARN : v:lua.vim.log.levels.ERROR
-    call v:lua.vim.notify('mstdn.vim: ' .. a:msg, level, #{title: 'mstdn.vim'})
+    call luaeval('vim.notify(_A[1], vim.log.levels[_A[2]], {title = "mstdn.vim"})',
+          \ ['mstdn.vim: ' .. a:msg, a:level ==# 'INFO' || a:level ==# 'WARN' ? a:level : 'ERROR'])
   elseif a:level ==# 'INFO'
     " (One line: a longer one would wait for Enter.)
     let msg = 'mstdn.vim: ' .. a:msg
