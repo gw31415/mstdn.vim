@@ -68,9 +68,9 @@ try
   let s:n = line('$')
   normal G
   call s:check(getline('.') =~# 'LOAD MORE: older', 'the last LOAD MORE: ' .. getline('.'))
-  execute "normal s"
+  execute "normal \\f"
   sleep 100m
-  call s:check(line('$') == s:n, 'G or s loads')
+  call s:check(line('$') == s:n, 'G or \\f loads')
   " LOAD MORE at the end, with <CR>.
   execute "normal \<CR>"
   call s:wait('line("$") == s:n + 10', 'LOAD MORE')

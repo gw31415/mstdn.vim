@@ -176,7 +176,7 @@ func TestDetailHidden(t *testing.T) {
 	s.Sensitive = true
 	s.Media = []api.Media{{Type: "image"}}
 	hidden := strings.Join(Detail(s, false), "\n")
-	if strings.Contains(hidden, "secret") || strings.Contains(hidden, "a.example") || !strings.Contains(hidden, "(sensitive: x shows it)") || !Hidden(s) {
+	if strings.Contains(hidden, "secret") || strings.Contains(hidden, "a.example") || !strings.Contains(hidden, "(sensitive: zo shows it)") || !Hidden(s) {
 		t.Errorf("hidden:\n%s", hidden)
 	}
 	shown := strings.Join(Detail(s, true), "\n")

@@ -10,9 +10,10 @@ Mastodon client for Vim/Neovim, on [goda.vim](https://github.com/Shougo/goda.vim
 - `K` shows a status in full in a popup, with the thumbnails of its images;
   `]i`/`[i` show one in full in the free space of the screen (Vim's image
   popups, Neovim's `vim.ui.img`, or the kitty graphics protocol).
-- The keys of Vim to move, search and yank work as ever: the actions take the
-  keys that would edit (`s` favourite, `R` boost, `r` reply, `i` post). `g?`
-  lists them.
+- A key of Vim is taken only for what it means in Vim (`<CR>` opens, `K`
+  looks up, `gx` opens the URL, `zo` shows what a CW folds away); the other
+  actions are under `<LocalLeader>` (`\f` favourite, `\b` boost, `\r`
+  reply, `\n` post). `<F1>` lists them.
 - The connection is kept alive and comes back by itself.
 
 ## Requirements
@@ -92,38 +93,40 @@ and its state: `● live`, `◌ connecting`, `○ disconnected, reconnecting`.
 
 ### Keys
 
-The keys of Vim to move, search, yank, select and mark are kept. The actions
-take the keys that edit, which a timeline (not modifiable) has no use for,
-and the keys of Vim for the same thing (`K`, `gx`, `:edit`).
+A key of Vim is taken only for what it means in Vim; the keys to move, search,
+yank, select and mark stay as they are. The actions that no key of Vim means
+are under `<LocalLeader>` (`\` by default), the key of Vim for the mappings of
+a filetype, with the letters of the web UI of Mastodon.
 
-| Key              | Action                                                 |
-| ---------------- | ------------------------------------------------------ |
-| `<CR>`           | the popup of the status / load the LOAD MORE           |
-| `K`              | the popup of the status (open / close)                 |
-| `]i` `[i`        | the next / previous image, in full                     |
-| `x`              | show what the content warning or "sensitive" hides     |
-| `q` `<Esc>`      | close the popup (while it is open)                     |
-| `<C-d>` `<C-u>`  | scroll the popup (while it is open)                    |
-| `s`              | favourite ("star") / unfavourite                       |
-| `R`              | boost ("reblog") / unboost, after asking               |
-| `r`              | reply                                                  |
-| `i`              | write a new status                                     |
-| `gx`             | open the status in the browser (popup open: a link)    |
-| `yu`             | yank the URL of the status                             |
-| `g?`             | the keys                                               |
-| `:e`             | connect again and load the timeline again              |
+| Key              | Action                                              | In Vim                       |
+| ---------------- | --------------------------------------------------- | ---------------------------- |
+| `<CR>`           | the popup of the status / load the LOAD MORE        | open the item (quickfix)     |
+| `K`              | the popup of the status (open / close)              | look up                      |
+| `gx`             | open the status in the browser (popup: a link)      | open the URL                 |
+| `zo` `zc`        | show / hide what the CW or "sensitive" hides        | open / close a fold          |
+| `]i` `[i`        | the next / previous image, in full                  | `]` `[`: next / previous     |
+| `<Esc>`          | close the popup (while it is open)                  | cancel                       |
+| `<C-d>` `<C-u>`  | scroll the popup (while it is open)                 | scroll                       |
+| `yu`             | yank the URL of the status                          | yank                         |
+| `<F1>`           | the keys                                            | help                         |
+| `:e`             | connect again and load the timeline again           | read again                   |
+| `<LocalLeader>f` | favourite / unfavourite                             |                              |
+| `<LocalLeader>b` | boost / unboost, after asking                       |                              |
+| `<LocalLeader>m` | bookmark / unbookmark                               |                              |
+| `<LocalLeader>r` | reply                                               |                              |
+| `<LocalLeader>n` | write a new status                                  |                              |
 
 They are `<Plug>(mstdn-...)` mappings (`:help mstdn-keys`); map other keys to
 them in `after/ftplugin/mstdn.vim`, or `let g:mstdn_no_default_mappings = 1`:
 
 ```vim
-nmap <buffer> f <Plug>(mstdn-favourite)
+nmap <buffer> <Space>f <Plug>(mstdn-favourite)
 ```
 
 ### Post
 
-`i` in a timeline opens a window to write a status in (`r`: a reply); `:w`
-posts it. Or with [mstdn-editor.vim](https://github.com/gw31415/mstdn-editor.vim),
+`<LocalLeader>n` in a timeline opens a window to write a status in
+(`<LocalLeader>r`: a reply); `:w` posts it. Or with [mstdn-editor.vim](https://github.com/gw31415/mstdn-editor.vim),
 or:
 
 ```vim

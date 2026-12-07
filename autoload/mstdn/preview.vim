@@ -95,7 +95,7 @@ function! mstdn#preview#open(lnum = line('.'), reveal = 0) abort
   let detail = goda_mstdn#request('detail', bufnr(), id, a:reveal ? v:true : v:false)
   let s:p = #{bufnr: bufnr(), id: id, lnum: a:lnum, winid: win_getid(),
         \ media: detail.media, images: detail.images, hidden: detail.hidden,
-        \ links: detail.links, reveal: a:reveal, index: 0, room: -1,
+        \ links: detail.links, hideable: detail.hideable, reveal: a:reveal, index: 0, room: -1,
         \ backend: mstdn#preview#backend(), text: 0, image: 0, kitty: 0, img: 0,
         \ thumbs: 0, tlnum: 0, timage: 0, tkitty: 0, timg: 0}
   let lines = detail.lines
@@ -134,12 +134,15 @@ endfunction
 
 " The keys of the popup, on its border.
 function! s:hints() abort
-  let h = ['q close']
+  let h = ['<Esc> close']
   if s:p.images && s:p.backend !=# 'none'
     call add(h, ']i image')
   endif
   if s:p.hidden
-    call add(h, 'x show')
+    call add(h, 'zo show')
+  endif
+  if s:p.reveal && s:p.hideable
+    call add(h, 'zc hide')
   endif
   if len(s:p.links) > 1
     call add(h, 'gx links')
@@ -157,6 +160,13 @@ function! mstdn#preview#reveal() abort
   endif
   if !s:p.reveal && s:p.hidden
     call s:reopen(s:p.lnum, 1)
+  endif
+endfunction
+
+" zc: hide again what the CW and "sensitive" hide.
+function! mstdn#preview#conceal() abort
+  if !empty(s:p) && s:p.reveal && s:p.hideable
+    call s:reopen(s:p.lnum, 0)
   endif
 endfunction
 
@@ -185,7 +195,7 @@ function! mstdn#preview#next(delta) abort
     return
   endif
   if !s:p.images
-    call mstdn#internal#msg('the images are marked sensitive: x shows them', 'WARN')
+    call mstdn#internal#msg('the images are marked sensitive: zo shows them', 'WARN')
     return
   endif
   if s:p.backend ==# 'none'

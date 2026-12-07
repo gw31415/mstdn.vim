@@ -27,6 +27,7 @@ nnoremap <buffer><silent> <Plug>(mstdn-popup) <Cmd>call mstdn#preview#toggle()<C
 nnoremap <buffer><silent> <Plug>(mstdn-image-next) <Cmd>call mstdn#preview#next(v:count1)<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-image-prev) <Cmd>call mstdn#preview#next(-v:count1)<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-reveal) <Cmd>call mstdn#preview#reveal()<CR>
+nnoremap <buffer><silent> <Plug>(mstdn-conceal) <Cmd>call mstdn#preview#conceal()<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-close) <Cmd>call mstdn#preview#close()<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-favourite) <Cmd>call mstdn#timeline#map('toggle_favourite')<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-boost) <Cmd>call mstdn#timeline#map('toggle_boost')<CR>
@@ -41,24 +42,28 @@ if get(g:, 'mstdn_no_default_mappings', 0)
   finish
 endif
 
-" The keys of Vim to move, search, yank, select and mark are kept. The
-" actions take the keys that edit, which a timeline (not modifiable) has
-" no use for, and those of Vim for the same thing (K, gx).
+" The keys that mean in Vim what they do here (|mstdn-keys|): <CR> opens
+" the item of the line (quickfix, netrw), K looks it up, gx opens its URL,
+" zo/zc open and close what is hidden (folds), ]/[ the next/previous,
+" <F1> help, y yanks. The actions that have no such key are under
+" <LocalLeader>, the key of Vim for the mappings of a filetype.
 let s:maps = [
-      \ ['<CR>', 'enter'], ['K', 'popup'],
-      \ [']i', 'image-next'], ['[i', 'image-prev'], ['x', 'reveal'],
-      \ ['s', 'favourite'], ['R', 'boost'], ['r', 'reply'], ['i', 'compose'],
-      \ ['gx', 'browse'], ['yu', 'yank-url'], ['g?', 'help'],
+      \ ['<CR>', 'enter'], ['K', 'popup'], ['gx', 'browse'],
+      \ ['zo', 'reveal'], ['zc', 'conceal'],
+      \ [']i', 'image-next'], ['[i', 'image-prev'],
+      \ ['yu', 'yank-url'], ['<F1>', 'help'],
+      \ ['<LocalLeader>f', 'favourite'], ['<LocalLeader>b', 'boost'],
+      \ ['<LocalLeader>m', 'bookmark'], ['<LocalLeader>r', 'reply'],
+      \ ['<LocalLeader>n', 'compose'],
       \ ]
 for [s:key, s:name] in s:maps
   execute 'nmap <buffer><nowait>' s:key '<Plug>(mstdn-' .. s:name .. ')'
   let b:undo_ftplugin ..= ' | silent! nunmap <buffer> ' .. s:key
 endfor
 unlet s:maps s:key s:name
-" With the popup open: q and <Esc> close it, <C-d> and <C-u> scroll it.
-nnoremap <buffer><silent><expr> q mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#close()<CR>' : 'q'
+" While the popup is open: <Esc> closes it, <C-d> and <C-u> scroll it.
 nnoremap <buffer><silent><expr> <Esc> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#close()<CR>' : '<Esc>'
 nnoremap <buffer><silent><expr> <C-d> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#scroll(5)<CR>' : '<C-d>'
 nnoremap <buffer><silent><expr> <C-u> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#scroll(-5)<CR>' : '<C-u>'
-let b:undo_ftplugin ..= ' | silent! nunmap <buffer> q | silent! nunmap <buffer> <Esc>'
+let b:undo_ftplugin ..= ' | silent! nunmap <buffer> <Esc>'
       \ .. ' | silent! nunmap <buffer> <C-d> | silent! nunmap <buffer> <C-u>'

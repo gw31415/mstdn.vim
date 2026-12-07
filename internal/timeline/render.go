@@ -147,7 +147,7 @@ func Detail(s *api.Status, reveal bool) []string {
 		add("")
 	}
 	if t.SpoilerText != "" && !reveal {
-		add("(hidden: x shows it)")
+		add("(hidden: zo shows it)")
 	} else {
 		lines = append(lines, strings.Split(api.Text(t.Content), "\n")...)
 	}
@@ -173,7 +173,7 @@ func Detail(s *api.Status, reveal bool) []string {
 			desc = "(no description)"
 		}
 		if t.Sensitive && !reveal {
-			desc = "(sensitive: x shows it) " + desc
+			desc = "(sensitive: zo shows it) " + desc
 		}
 		add("[%d] %s: %s", i+1, m.Type, desc)
 	}

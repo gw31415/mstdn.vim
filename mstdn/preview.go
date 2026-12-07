@@ -17,6 +17,7 @@ import (
 // detail(bufnr, id [, reveal]) is the status in full, for its popup:
 // {lines, media (the number of attachments), url, links (the URL of the
 // status, then those in it), hidden (the CW or the media are hidden),
+// hideable (there is a CW or media marked sensitive),
 // images (the media are to be shown)}. reveal shows what is hidden.
 func (p *Plugin) detail(ctx context.Context, params []any) (any, error) {
 	_, s, err := p.statusAt(params)
@@ -51,7 +52,7 @@ func (p *Plugin) detail(ctx context.Context, params []any) (any, error) {
 	hidden := timeline.Hidden(s) && !reveal
 	return map[string]any{
 		"lines": ls, "media": int64(len(t.Media)), "url": t.URL, "links": links,
-		"hidden": hidden, "images": len(t.Media) > 0 && !hidden,
+		"hidden": hidden, "hideable": timeline.Hidden(s), "images": len(t.Media) > 0 && !hidden,
 	}, nil
 }
 

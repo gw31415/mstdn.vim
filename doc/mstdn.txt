@@ -49,8 +49,8 @@ Then open a timeline (|mstdn-timeline|): >
 
 	:edit mstdn://alice@mstdn.jp/home
 <
-Post: `i` in a timeline opens a window to write a status in (`r`: a reply
-to the status of the line); |:write| posts it, as the user of the timeline,
+Post: `<LocalLeader>n` ("\n") in a timeline opens a window to write a
+status in (`<LocalLeader>r`: a reply to the status of the line); |:write| posts it, as the user of the timeline,
 and closes the window. Or: >
 
 	:call mstdn#request#post('alice@mstdn.jp', #{status: 'Hello, world!'})
@@ -104,12 +104,12 @@ buffer (|:bwipeout|) closes the timeline.
 |mstdn#preview#open()| (`K`, <CR>) shows the status in full under the
 cursor (above it when there is more room): the author, the time, the
 content warning and the content, the counts, the media, the links in full
-and the URL. Its border shows its keys. It closes with `q`, <Esc>, or when
+and the URL. Its border shows its keys. It closes with `K`, <Esc>, or when
 the cursor goes to another line; when new statuses push the line of the
 cursor down, it goes with it.
 
 What a content warning hides, and the images marked sensitive, are not
-shown until `x` (|mstdn#preview#reveal()|). `gx` with the popup open asks
+shown until `zo` (|mstdn#preview#reveal()|; `zc` hides them again). `gx` with the popup open asks
 which of its links to open.
 
 The thumbnails of the media (their previews) are side by side under the
@@ -139,42 +139,48 @@ With "none", `]i` says that the images cannot be shown.
 6. KEYS						*mstdn-mappings*
 
 							*mstdn-keys*
-In a timeline (unless |g:mstdn_no_default_mappings|). The keys of Vim to
-move, search, yank, select and mark are kept; the actions take keys that
-edit, which a timeline (not modifiable) has no use for, and the keys of
-Vim for the same thing (`K`, `gx`, `:edit`).
+In a timeline (unless |g:mstdn_no_default_mappings|). A key of Vim is
+taken only for what it means in Vim; the keys of Vim to move, search,
+yank, select and mark stay as they are. The actions that no key of Vim
+means are under |<LocalLeader>| ("\" by default), the key of Vim for the
+mappings of a filetype; their letters are those of the web UI of Mastodon.
 
 	<CR>		the popup of the status / load the LOAD MORE
-	K		the popup of the status (open / close)
-	]i [i		the next / previous image, in full (opens the popup)
-	x		show what the content warning or "sensitive" hides
-	q <Esc>		close the popup (while it is open)
-	<C-d> <C-u>	scroll the popup (while it is open)
-	s		favourite ("star") / unfavourite
-	R		boost ("reblog") / unboost, after asking
-			(|g:mstdn#confirm_boost|)
-	r		reply
-	i		write a new status
+			(opens the item of the line, like quickfix and netrw)
+	K		the popup of the status, open / close (looks it up)
 	gx		open the status in the browser; with the popup open,
-			one of its links
+			one of its links (opens the URL)
+	zo zc		show / hide what the content warning or "sensitive"
+			hides (opens / closes what is folded)
+	]i [i		the next / previous image, in full (] [: next and
+			previous; there are no included files to look for)
+	<Esc>		close the popup (while it is open)
+	<C-d> <C-u>	scroll the popup (while it is open)
 	yu		yank the URL of the status (into |v:register|)
-	g?		these keys
-	:e		connect again and load the timeline again
+	<F1>		these keys (help)
+	:e		connect again and load the timeline again (reads
+			it again)
+
+	<LocalLeader>f	favourite / unfavourite
+	<LocalLeader>b	boost / unboost, after asking (|g:mstdn#confirm_boost|)
+	<LocalLeader>m	bookmark / unbookmark
+	<LocalLeader>r	reply
+	<LocalLeader>n	write a new status
 
 They are mapped to these, to map other keys to:
 
 	<Plug>(mstdn-enter)		<Plug>(mstdn-popup)
 	<Plug>(mstdn-image-next)	<Plug>(mstdn-image-prev)
-	<Plug>(mstdn-reveal)		<Plug>(mstdn-close)
+	<Plug>(mstdn-reveal)		<Plug>(mstdn-conceal)
+	<Plug>(mstdn-close)		<Plug>(mstdn-browse)
 	<Plug>(mstdn-favourite)		<Plug>(mstdn-boost)
 	<Plug>(mstdn-bookmark)		<Plug>(mstdn-reply)
-	<Plug>(mstdn-compose)		<Plug>(mstdn-browse)
-	<Plug>(mstdn-yank-url)		<Plug>(mstdn-help)
+	<Plug>(mstdn-compose)		<Plug>(mstdn-yank-url)
+	<Plug>(mstdn-help)
 
-(<Plug>(mstdn-bookmark) has no key.) For example, in
-`after/ftplugin/mstdn.vim`: >
+For example, in `after/ftplugin/mstdn.vim`: >
 
-	nmap <buffer> f <Plug>(mstdn-favourite)
+	nmap <buffer> <Space>f <Plug>(mstdn-favourite)
 <
 The favourites, boosts and bookmarks say what they did in a message.
 
@@ -200,7 +206,7 @@ g:mstdn#popup_width				*g:mstdn#popup_width*
 	The width of the popup (default 78).
 
 g:mstdn#confirm_boost				*g:mstdn#confirm_boost*
-	0: `R` boosts without asking (default 1).
+	0: `<LocalLeader>b` boosts without asking (default 1).
 
 g:mstdn#title					*g:mstdn#title*
 	0: not the window bar nor the status line (default 1).
@@ -328,7 +334,8 @@ mstdn#preview#close()					*mstdn#preview#close()*
 	With {reveal}, what the content warning and "sensitive" hide too.
 
 mstdn#preview#reveal()					*mstdn#preview#reveal()*
-	Show what the content warning and "sensitive" hide.
+mstdn#preview#conceal()					*mstdn#preview#conceal()*
+	Show, or hide again, what the content warning and "sensitive" hide.
 
 mstdn#preview#next({delta})				*mstdn#preview#next()*
 	Show the next ({delta} 1) or previous (-1) image, opening the popup.

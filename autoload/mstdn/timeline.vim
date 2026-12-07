@@ -205,25 +205,27 @@ endfunction
 function! mstdn#timeline#title() abort
   let state = mstdn#timeline#state()
   let mark = state ==# 'live' ? '●' : state ==# 'connecting' ? '◌' : '○'
-  return printf(' %s %s  %s   (g? keys)', mark, state, substitute(bufname(), '^mstdn://', '', ''))
+  return printf(' %s %s  %s   (<F1> keys)', mark, state, substitute(bufname(), '^mstdn://', '', ''))
 endfunction
 
 " g?: the keys.
 function! mstdn#timeline#help() abort
+  let ll = get(g:, 'maplocalleader', '\\')
   let keys = [
         \ ['<CR>', 'the status in full (a popup) / LOAD MORE'],
-        \ ['K', 'the popup'],
-        \ [']i [i', 'the next / previous image (the popup)'],
-        \ ['x', 'show what the CW or "sensitive" hides (the popup)'],
-        \ ['q <Esc>', 'close the popup'],
+        \ ['K', 'the popup (open / close)'],
+        \ ['gx', 'open the status in the browser (the popup open: a link of it)'],
+        \ ['zo zc', 'show / hide what the CW or "sensitive" hides'],
+        \ [']i [i', 'the next / previous image, in full'],
+        \ ['<Esc>', 'close the popup'],
         \ ['<C-d> <C-u>', 'scroll the popup'],
-        \ ['s', 'favourite (star) / not'],
-        \ ['R', 'boost (reblog) / not, after asking'],
-        \ ['r', 'reply'],
-        \ ['i', 'write a new status'],
-        \ ['gx', 'open the status in the browser (with the popup: a link in it)'],
         \ ['yu', 'yank the URL of the status'],
-        \ [':e', 'load the timeline again'],
+        \ [ll .. 'f', 'favourite / not'],
+        \ [ll .. 'b', 'boost / not, after asking'],
+        \ [ll .. 'm', 'bookmark / not'],
+        \ [ll .. 'r', 'reply'],
+        \ [ll .. 'n', 'write a new status'],
+        \ [':e', 'connect and load the timeline again'],
         \ ]
   echohl Title
   echo 'mstdn.vim (:help mstdn-keys)'
