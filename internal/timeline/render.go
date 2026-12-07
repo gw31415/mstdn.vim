@@ -108,16 +108,9 @@ func Line(it Item) string {
 	return b.String()
 }
 
-// Hidden says whether the popup of s hides some of it (behind its CW, or
-// its media marked sensitive) until it is revealed.
-func Hidden(s *api.Status) bool {
-	t := s.Target()
-	return t.SpoilerText != "" || (t.Sensitive && len(t.Media) > 0)
-}
-
 // Detail is the status in full, for its popup; what is behind its CW is
-// shown only when reveal.
-func Detail(s *api.Status, reveal bool) []string {
+// shown only with text, and the media marked sensitive only with media.
+func Detail(s *api.Status, text, media bool) []string {
 	t := s.Target()
 	var lines []string
 	add := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
@@ -146,8 +139,8 @@ func Detail(s *api.Status, reveal bool) []string {
 		add("CW: %s", oneLine(t.SpoilerText))
 		add("")
 	}
-	if t.SpoilerText != "" && !reveal {
-		add("(hidden: zo shows it)")
+	if t.SpoilerText != "" && !text {
+		add("(hidden by the CW)")
 	} else {
 		lines = append(lines, strings.Split(api.Text(t.Content), "\n")...)
 	}
@@ -172,12 +165,12 @@ func Detail(s *api.Status, reveal bool) []string {
 		if desc == "" {
 			desc = "(no description)"
 		}
-		if t.Sensitive && !reveal {
-			desc = "(sensitive: zo shows it) " + desc
+		if t.Sensitive && !media {
+			desc = "(sensitive) " + desc
 		}
 		add("[%d] %s: %s", i+1, m.Type, desc)
 	}
-	if t.SpoilerText == "" || reveal {
+	if t.SpoilerText == "" || text {
 		for _, l := range api.Links(t.Content) {
 			add("→ %s", l)
 		}

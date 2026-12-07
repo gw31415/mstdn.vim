@@ -135,6 +135,13 @@ function! mstdn#timeline#reply(lnum = line('.'), bufnr = bufnr()) abort
         \ }, 'Reply to ' .. s:about(st))
 endfunction
 
+" Write a status that mentions the author of the status of the line.
+function! mstdn#timeline#mention(lnum = line('.'), bufnr = bufnr()) abort
+  let st = mstdn#timeline#status(a:lnum, a:bufnr)
+  call mstdn#compose#open(mstdn#timeline#user(a:bufnr),
+        \ #{status: '@' .. st.account.acct .. ' '}, 'Mention @' .. st.account.acct)
+endfunction
+
 " Write a new status of the timeline (mstdn#compose#open()).
 function! mstdn#timeline#compose(bufnr = bufnr()) abort
   call mstdn#compose#open(mstdn#timeline#user(a:bufnr), mstdn#timeline#status_defaults(a:bufnr))
@@ -205,27 +212,29 @@ endfunction
 function! mstdn#timeline#title() abort
   let state = mstdn#timeline#state()
   let mark = state ==# 'live' ? '●' : state ==# 'connecting' ? '◌' : '○'
-  return printf(' %s %s  %s   (<F1> keys)', mark, state, substitute(bufname(), '^mstdn://', '', ''))
+  return printf(' %s %s  %s   (<F1>: keys)', mark, state, substitute(bufname(), '^mstdn://', '', ''))
 endfunction
 
 " g?: the keys.
 function! mstdn#timeline#help() abort
-  let ll = get(g:, 'maplocalleader', '\\')
+  let ll = get(g:, 'maplocalleader', '\')
   let keys = [
         \ ['<CR>', 'the status in full (a popup) / LOAD MORE'],
         \ ['K', 'the popup (open / close)'],
         \ ['gx', 'open the status in the browser (the popup open: a link of it)'],
-        \ ['zo zc', 'show / hide what the CW or "sensitive" hides'],
-        \ [']i [i', 'the next / previous image, in full'],
         \ ['<Esc>', 'close the popup'],
-        \ ['<C-d> <C-u>', 'scroll the popup'],
-        \ ['yu', 'yank the URL of the status'],
+        \ ['<C-f> <C-b>', 'scroll the popup'],
+        \ ['<F1>', 'these keys'],
+        \ [':e', 'connect and load the timeline again'],
+        \ [ll .. 'r', 'reply'],
+        \ [ll .. 'm', 'mention the author'],
         \ [ll .. 'f', 'favourite / not'],
         \ [ll .. 'b', 'boost / not, after asking'],
-        \ [ll .. 'm', 'bookmark / not'],
-        \ [ll .. 'r', 'reply'],
+        \ [ll .. 'e', 'the media in full ({count}: the media {count})'],
+        \ [ll .. 'x', 'show / hide the text behind the CW'],
+        \ [ll .. 'h', 'show / hide the media marked sensitive'],
         \ [ll .. 'n', 'write a new status'],
-        \ [':e', 'connect and load the timeline again'],
+        \ [ll .. '?', 'these keys'],
         \ ]
   echohl Title
   echo 'mstdn.vim (:help mstdn-keys)'

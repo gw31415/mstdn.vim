@@ -10,7 +10,7 @@ syntax match MstdnDetailCounts /^↩ \d\+  ↻ \d\+  ★ \d\+.*/
 syntax match MstdnMedia /^\[\d\+\] \w\+:/
 syntax match MstdnMention /\%(^\|[^[:alnum:]_/]\)\zs@[[:alnum:]_]\+\%(@[[:alnum:].-]\+\)\?/
 syntax match MstdnHashtag /\%(^\|[^[:alnum:]_&/]\)\zs#[^[:space:][:punct:]]\+/
-syntax match MstdnDetailHidden /^(hidden: zo shows it)$\|(sensitive: zo shows it)/
+syntax match MstdnDetailHidden /^(hidden by the CW)$\|^\[\d\+\] \w\+: \zs(sensitive)/
 syntax match MstdnDetailLink /^→ /
 syntax match MstdnURL /https\?:\/\/[^[:space:]<>"]\+/
 highlight default link MstdnDetailName Title

@@ -24,46 +24,47 @@ endif
 " The mappings: <Plug>(mstdn-...), to map other keys to.
 nnoremap <buffer><silent> <Plug>(mstdn-enter) <Cmd>call mstdn#timeline#map('enter')<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-popup) <Cmd>call mstdn#preview#toggle()<CR>
-nnoremap <buffer><silent> <Plug>(mstdn-image-next) <Cmd>call mstdn#preview#next(v:count1)<CR>
-nnoremap <buffer><silent> <Plug>(mstdn-image-prev) <Cmd>call mstdn#preview#next(-v:count1)<CR>
-nnoremap <buffer><silent> <Plug>(mstdn-reveal) <Cmd>call mstdn#preview#reveal()<CR>
-nnoremap <buffer><silent> <Plug>(mstdn-conceal) <Cmd>call mstdn#preview#conceal()<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-close) <Cmd>call mstdn#preview#close()<CR>
+nnoremap <buffer><silent> <Plug>(mstdn-browse) <Cmd>call mstdn#preview#browse()<CR>
+nnoremap <buffer><silent> <Plug>(mstdn-help) <Cmd>call mstdn#timeline#help()<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-favourite) <Cmd>call mstdn#timeline#map('toggle_favourite')<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-boost) <Cmd>call mstdn#timeline#map('toggle_boost')<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-bookmark) <Cmd>call mstdn#timeline#map('toggle_bookmark')<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-reply) <Cmd>call mstdn#timeline#map('reply')<CR>
+nnoremap <buffer><silent> <Plug>(mstdn-mention) <Cmd>call mstdn#timeline#map('mention')<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-compose) <Cmd>call mstdn#timeline#map('compose')<CR>
-nnoremap <buffer><silent> <Plug>(mstdn-browse) <Cmd>call mstdn#preview#browse()<CR>
+nnoremap <buffer><silent> <Plug>(mstdn-toggle-cw) <Cmd>call mstdn#preview#toggle_hidden('text')<CR>
+nnoremap <buffer><silent> <Plug>(mstdn-toggle-media) <Cmd>call mstdn#preview#toggle_hidden('media')<CR>
+nnoremap <buffer><silent> <Plug>(mstdn-media) <Cmd>call mstdn#preview#image(v:count)<CR>
+nnoremap <buffer><silent> <Plug>(mstdn-media-next) <Cmd>call mstdn#preview#next(v:count1)<CR>
+nnoremap <buffer><silent> <Plug>(mstdn-media-prev) <Cmd>call mstdn#preview#next(-v:count1)<CR>
 nnoremap <buffer><silent> <Plug>(mstdn-yank-url) <Cmd>call mstdn#timeline#map('yank_url', v:register)<CR>
-nnoremap <buffer><silent> <Plug>(mstdn-help) <Cmd>call mstdn#timeline#help()<CR>
 
 if get(g:, 'mstdn_no_default_mappings', 0)
   finish
 endif
 
-" The keys that mean in Vim what they do here (|mstdn-keys|): <CR> opens
-" the item of the line (quickfix, netrw), K looks it up, gx opens its URL,
-" zo/zc open and close what is hidden (folds), ]/[ the next/previous,
-" <F1> help, y yanks. The actions that have no such key are under
-" <LocalLeader>, the key of Vim for the mappings of a filetype.
+" A key of Vim only for what it means in Vim (|mstdn-keys|): <CR> opens the
+" item of the line (quickfix, netrw), K looks it up, gx opens its URL, <F1>
+" help. The actions that no key of Vim means are under <LocalLeader>, the
+" key of Vim for the mappings of a filetype, with the keys of the web UI of
+" Mastodon for them.
 let s:maps = [
-      \ ['<CR>', 'enter'], ['K', 'popup'], ['gx', 'browse'],
-      \ ['zo', 'reveal'], ['zc', 'conceal'],
-      \ [']i', 'image-next'], ['[i', 'image-prev'],
-      \ ['yu', 'yank-url'], ['<F1>', 'help'],
+      \ ['<CR>', 'enter'], ['K', 'popup'], ['gx', 'browse'], ['<F1>', 'help'],
+      \ ['<LocalLeader>r', 'reply'], ['<LocalLeader>m', 'mention'],
       \ ['<LocalLeader>f', 'favourite'], ['<LocalLeader>b', 'boost'],
-      \ ['<LocalLeader>m', 'bookmark'], ['<LocalLeader>r', 'reply'],
-      \ ['<LocalLeader>n', 'compose'],
+      \ ['<LocalLeader>e', 'media'], ['<LocalLeader>x', 'toggle-cw'],
+      \ ['<LocalLeader>h', 'toggle-media'], ['<LocalLeader>n', 'compose'],
+      \ ['<LocalLeader>?', 'help'],
       \ ]
 for [s:key, s:name] in s:maps
   execute 'nmap <buffer><nowait>' s:key '<Plug>(mstdn-' .. s:name .. ')'
   let b:undo_ftplugin ..= ' | silent! nunmap <buffer> ' .. s:key
 endfor
 unlet s:maps s:key s:name
-" While the popup is open: <Esc> closes it, <C-d> and <C-u> scroll it.
+" While the popup is open: <Esc> closes it, <C-f> and <C-b> scroll it.
 nnoremap <buffer><silent><expr> <Esc> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#close()<CR>' : '<Esc>'
-nnoremap <buffer><silent><expr> <C-d> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#scroll(5)<CR>' : '<C-d>'
-nnoremap <buffer><silent><expr> <C-u> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#scroll(-5)<CR>' : '<C-u>'
+nnoremap <buffer><silent><expr> <C-f> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#page(v:count1)<CR>' : '<C-f>'
+nnoremap <buffer><silent><expr> <C-b> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#page(-v:count1)<CR>' : '<C-b>'
 let b:undo_ftplugin ..= ' | silent! nunmap <buffer> <Esc>'
-      \ .. ' | silent! nunmap <buffer> <C-d> | silent! nunmap <buffer> <C-u>'
+      \ .. ' | silent! nunmap <buffer> <C-f> | silent! nunmap <buffer> <C-b>'

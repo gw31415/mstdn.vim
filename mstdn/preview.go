@@ -14,27 +14,30 @@ import (
 	"github.com/gw31415/mstdn.vim/internal/timeline"
 )
 
-// detail(bufnr, id [, reveal]) is the status in full, for its popup:
-// {lines, media (the number of attachments), url, links (the URL of the
-// status, then those in it), hidden (the CW or the media are hidden),
-// hideable (there is a CW or media marked sensitive),
-// images (the media are to be shown)}. reveal shows what is hidden.
+// detail(bufnr, id [, text [, media]]) is the status in full, for its
+// popup: {lines, media (the number of attachments), url, links (the URL
+// of the status, then those in it), cw (it has a CW), sensitive (its media
+// are marked so), images (the media are to be shown)}. With text, what
+// the CW hides is shown; with media, the media marked sensitive.
 func (p *Plugin) detail(ctx context.Context, params []any) (any, error) {
 	_, s, err := p.statusAt(params)
 	if err != nil {
 		return nil, err
 	}
-	reveal := false
-	if len(params) > 2 {
-		switch v := params[2].(type) {
+	flag := func(i int) bool {
+		if len(params) <= i {
+			return false
+		}
+		switch v := params[i].(type) {
 		case bool:
-			reveal = v
+			return v
 		default:
 			n, _ := sdk.Int(v)
-			reveal = n != 0
+			return n != 0
 		}
 	}
-	lines := timeline.Detail(s, reveal)
+	text, media := flag(2), flag(3)
+	lines := timeline.Detail(s, text, media)
 	ls := make([]any, len(lines))
 	for i, l := range lines {
 		ls[i] = l
@@ -44,15 +47,16 @@ func (p *Plugin) detail(ctx context.Context, params []any) (any, error) {
 	if t.URL != "" {
 		links = append(links, t.URL)
 	}
-	if t.SpoilerText == "" || reveal {
+	if t.SpoilerText == "" || text {
 		for _, l := range api.Links(t.Content) {
 			links = append(links, l)
 		}
 	}
-	hidden := timeline.Hidden(s) && !reveal
+	sensitive := t.Sensitive && len(t.Media) > 0
 	return map[string]any{
 		"lines": ls, "media": int64(len(t.Media)), "url": t.URL, "links": links,
-		"hidden": hidden, "hideable": timeline.Hidden(s), "images": len(t.Media) > 0 && !hidden,
+		"cw": t.SpoilerText != "", "sensitive": sensitive,
+		"images": len(t.Media) > 0 && (!sensitive || media),
 	}, nil
 }
 

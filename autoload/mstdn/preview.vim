@@ -84,18 +84,21 @@ function! mstdn#preview#toggle(lnum = line('.')) abort
   endif
 endfunction
 
-" Open the popup of the status of the line {lnum}; with {reveal}, what its
-" CW and "sensitive" hide too.
-function! mstdn#preview#open(lnum = line('.'), reveal = 0) abort
+" Open the popup of the status of the line {lnum}. {show} says what is
+" shown of what is hidden: #{text: what the CW hides, media: the media
+" marked sensitive}.
+function! mstdn#preview#open(lnum = line('.'), show = {}) abort
   call mstdn#preview#close()
   let id = s:id(a:lnum)
   if empty(id) || id =~# '^loadmore-'
     return
   endif
-  let detail = goda_mstdn#request('detail', bufnr(), id, a:reveal ? v:true : v:false)
+  let show = extend(#{text: 0, media: 0}, a:show)
+  let detail = goda_mstdn#request('detail', bufnr(), id,
+        \ show.text ? v:true : v:false, show.media ? v:true : v:false)
   let s:p = #{bufnr: bufnr(), id: id, lnum: a:lnum, winid: win_getid(),
-        \ media: detail.media, images: detail.images, hidden: detail.hidden,
-        \ links: detail.links, hideable: detail.hideable, reveal: a:reveal, index: 0, room: -1,
+        \ media: detail.media, images: detail.images, cw: detail.cw,
+        \ sensitive: detail.sensitive, links: detail.links, show: show, index: 0, room: -1,
         \ backend: mstdn#preview#backend(), text: 0, image: 0, kitty: 0, img: 0,
         \ thumbs: 0, tlnum: 0, timage: 0, tkitty: 0, timg: 0}
   let lines = detail.lines
@@ -134,15 +137,16 @@ endfunction
 
 " The keys of the popup, on its border.
 function! s:hints() abort
+  let ll = get(g:, 'maplocalleader', '\')
   let h = ['<Esc> close']
   if s:p.images && s:p.backend !=# 'none'
-    call add(h, ']i image')
+    call add(h, ll .. 'e image')
   endif
-  if s:p.hidden
-    call add(h, 'zo show')
+  if s:p.cw
+    call add(h, ll .. 'x ' .. (s:p.show.text ? 'hide' : 'show') .. ' CW')
   endif
-  if s:p.reveal && s:p.hideable
-    call add(h, 'zc hide')
+  if s:p.sensitive
+    call add(h, ll .. 'h ' .. (s:p.show.media ? 'hide' : 'show') .. ' media')
   endif
   if len(s:p.links) > 1
     call add(h, 'gx links')
@@ -150,38 +154,55 @@ function! s:hints() abort
   return ' ' .. join(h, ' · ') .. ' '
 endfunction
 
-" x: show what the CW and "sensitive" hide.
-function! mstdn#preview#reveal() abort
-  if empty(s:p)
-    if s:id(line('.')) !~# '^\%(loadmore-\)\=$'
-      call mstdn#preview#open(line('.'), 1)
-    endif
+" Whether the popup is that of the line of the cursor.
+function! s:here() abort
+  return !empty(s:p) && s:p.bufnr == bufnr() && s:p.lnum == line('.')
+endfunction
+
+" <LocalLeader>x, <LocalLeader>h: show, or hide again, what the CW hides
+" ({what} "text") or the media marked sensitive ("media"); opening the
+" popup.
+function! mstdn#preview#toggle_hidden(what) abort
+  if s:id(line('.')) =~# '^\%(loadmore-\)\=$'
     return
   endif
-  if !s:p.reveal && s:p.hidden
-    call s:reopen(s:p.lnum, 1)
+  let show = s:here() ? copy(s:p.show) : #{text: 0, media: 0}
+  let show[a:what] = s:here() ? !show[a:what] : 1
+  call s:reopen(line('.'), show)
+endfunction
+
+" <LocalLeader>e: the image {n} (from 1; 0: the first), opening the popup.
+function! mstdn#preview#image(n) abort
+  if !s:here()
+    call mstdn#preview#open()
+  endif
+  if !empty(s:p) && s:can_show()
+    call mstdn#preview#show_image(min([max([a:n, 1]), s:p.media]))
+    call s:show_thumbs()
   endif
 endfunction
 
-" zc: hide again what the CW and "sensitive" hide.
-function! mstdn#preview#conceal() abort
-  if !empty(s:p) && s:p.reveal && s:p.hideable
-    call s:reopen(s:p.lnum, 0)
+" <C-f> <C-b>: scroll the popup by {n} pages.
+function! mstdn#preview#page(n) abort
+  if empty(s:p) || s:p.text == 0
+    return 0
   endif
+  let height = has('nvim') ? nvim_win_get_height(s:p.text) : popup_getpos(s:p.text).core_height
+  return mstdn#preview#scroll(a:n * max([1, height - 2]))
 endfunction
 
 " Open the popup again at {lnum} (its status moved there), with the image
 " that it showed.
-function! s:reopen(lnum, reveal) abort
-  let index = s:p.index
-  call mstdn#preview#open(a:lnum, a:reveal)
+function! s:reopen(lnum, show) abort
+  let index = s:here() || get(s:p, 'lnum', 0) == a:lnum ? get(s:p, 'index', 0) : 0
+  call mstdn#preview#open(a:lnum, a:show)
   if !empty(s:p) && index > 0 && s:p.images && s:p.backend !=# 'none'
     call mstdn#preview#show_image(index)
     call s:show_thumbs()
   endif
 endfunction
 
-" ]i [i: show the next ({delta} 1) or previous (-1) image, opening the
+" Show the next ({delta} 1) or previous (-1) image, opening the
 " popup.
 function! mstdn#preview#next(delta) abort
   if empty(s:p) || s:p.bufnr != bufnr() || s:p.lnum != line('.')
@@ -190,16 +211,7 @@ function! mstdn#preview#next(delta) abort
       return
     endif
   endif
-  if s:p.media == 0
-    call mstdn#internal#msg('no images', 'WARN')
-    return
-  endif
-  if !s:p.images
-    call mstdn#internal#msg('the images are marked sensitive: zo shows them', 'WARN')
-    return
-  endif
-  if s:p.backend ==# 'none'
-    call mstdn#internal#msg('the images cannot be shown here (see :help g:mstdn#image_backend)', 'WARN')
+  if !s:can_show()
     return
   endif
   if s:p.index == 0
@@ -209,6 +221,20 @@ function! mstdn#preview#next(delta) abort
   endif
   call mstdn#preview#show_image(n)
   call s:show_thumbs()
+endfunction
+
+" Whether the images of the popup can be shown, or a message why not.
+function! s:can_show() abort
+  if s:p.media == 0
+    call mstdn#internal#msg('no images', 'WARN')
+  elseif !s:p.images
+    call mstdn#internal#msg('the media are marked sensitive: ' .. get(g:, 'maplocalleader', '\') .. 'h shows them', 'WARN')
+  elseif s:p.backend ==# 'none'
+    call mstdn#internal#msg('the images cannot be shown here (see :help g:mstdn#image_backend)', 'WARN')
+  else
+    return 1
+  endif
+  return 0
 endfunction
 
 " gx: open the status in the browser, or a link of the popup.
@@ -241,7 +267,7 @@ function! mstdn#preview#_lines_changed(bufnr) abort
   let s:p.lnum = lnum
   let p = s:p
   call timer_start(0, {-> !empty(s:p) && s:p is p && win_getid() == p.winid
-        \ ? s:reopen(p.lnum, p.reveal) : 0})
+        \ ? s:reopen(p.lnum, p.show) : 0})
 endfunction
 
 " Close the popup when the cursor moved to another line (not on the events
