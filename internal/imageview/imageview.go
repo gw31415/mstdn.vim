@@ -171,31 +171,40 @@ func PrepareAs(data []byte, r Request, w, h int, dir string) (Result, error) {
 	dst := image.NewNRGBA(image.Rect(0, 0, pw, ph))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
 
-	var out []byte
-	switch r.Backend {
-	case Vim:
-		out = dst.Pix // (NRGBA, stride 4*pw: no padding)
-	case Nvim, Kitty:
-		var buf bytes.Buffer
-		if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, dst); err != nil {
-			return Result{}, err
-		}
-		out = buf.Bytes()
-		if r.Backend == Kitty {
-			out = KittySequence(out, r.KittyID, cols, rows)
-		}
-	default:
-		return Result{}, fmt.Errorf("unknown backend %q", r.Backend)
-	}
-	f, err := os.CreateTemp(dir, "image-*")
+	file, err := write(dst, r.Backend, r.KittyID, cols, rows, dir)
 	if err != nil {
 		return Result{}, err
 	}
+	return Result{File: file, Width: pw, Height: ph, Cols: cols, Rows: rows, Room: l.Room}, nil
+}
+
+// write writes img for backend to a file of dir, and returns its path.
+func write(img *image.NRGBA, backend string, kittyID, cols, rows int, dir string) (string, error) {
+	var out []byte
+	switch backend {
+	case Vim:
+		out = img.Pix // (NRGBA, stride 4*width: no padding)
+	case Nvim, Kitty:
+		var buf bytes.Buffer
+		if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, img); err != nil {
+			return "", err
+		}
+		out = buf.Bytes()
+		if backend == Kitty {
+			out = KittySequence(out, kittyID, cols, rows)
+		}
+	default:
+		return "", fmt.Errorf("unknown backend %q", backend)
+	}
+	f, err := os.CreateTemp(dir, "image-*")
+	if err != nil {
+		return "", err
+	}
 	defer f.Close()
 	if _, err := f.Write(out); err != nil {
-		return Result{}, err
+		return "", err
 	}
-	return Result{File: filepath.ToSlash(f.Name()), Width: pw, Height: ph, Cols: cols, Rows: rows, Room: l.Room}, nil
+	return filepath.ToSlash(f.Name()), nil
 }
 
 // KittySequence is the escape sequences that put the PNG at the cursor,

@@ -21,11 +21,7 @@ function! mstdn#preview#backend() abort
   if b !=# 'auto'
     return b
   endif
-  " tmux does not pass the images through (without allow-passthrough,
-  " and even with it they do not follow the panes).
-  if !empty($TMUX) && !has('gui_running')
-    return 'none'
-  endif
+  " The way of the editor first: Vim's image popups, Neovim's vim.ui.img.
   if has('nvim')
     if luaeval('vim.ui ~= nil and vim.ui.img ~= nil')
       return 'nvim'
@@ -35,7 +31,10 @@ function! mstdn#preview#backend() abort
         \ && (has('gui_running') || !exists('&imageprotocol') || &imageprotocol !=# 'none')
     return 'vim'
   endif
-  if has('gui_running')
+  " Else the kitty graphics protocol, written to the terminal: not in a
+  " GUI, nor in tmux (it does not pass the images through, and they would
+  " not follow the panes).
+  if has('gui_running') || !empty($TMUX)
     return 'none'
   endif
   if !empty($KITTY_WINDOW_ID) || !empty($GHOSTTY_RESOURCES_DIR) || !empty($WEZTERM_EXECUTABLE)
@@ -95,16 +94,25 @@ function! mstdn#preview#open(lnum = line('.')) abort
   let detail = goda_mstdn#request('detail', bufnr(), id)
   let s:p = #{bufnr: bufnr(), id: id, curpos: getcurpos(), winid: win_getid(),
         \ media: detail.media, index: 0,
-        \ backend: mstdn#preview#backend(), text: 0, image: 0, kitty: 0, img: 0}
-  let s:p.text = s:open_text(detail.lines)
+        \ backend: mstdn#preview#backend(), text: 0, image: 0, kitty: 0, img: 0,
+        \ thumbs: 0, tlnum: 0, timage: 0, tkitty: 0, timg: 0}
+  let lines = detail.lines
+  if detail.media > 0 && s:p.backend !=# 'none'
+    " The thumbnails, side by side on blank lines at the end.
+    let s:p.thumbs = s:option('thumbnail_rows', 5)
+    let s:p.tlnum = len(lines) + 2
+    let lines += [''] + repeat([''], s:p.thumbs)
+  endif
+  let s:p.lines = lines
+  let s:p.text = s:open_text(lines, s:p.thumbs + 1)
   augroup mstdn-preview
     autocmd!
     autocmd CursorMoved,CursorMovedI * call s:moved()
     autocmd InsertEnter,BufLeave,VimResized,WinLeave * call mstdn#preview#close()
     execute 'autocmd WinScrolled' win_getid() 'call mstdn#preview#close()'
   augroup END
-  if detail.media > 0 && s:p.backend !=# 'none'
-    call mstdn#preview#show_image(1)
+  if s:p.thumbs > 0
+    call s:show_thumbs()
   endif
 endfunction
 
@@ -117,7 +125,13 @@ function! mstdn#preview#next(delta) abort
   if s:p.media == 0 || s:p.backend ==# 'none'
     return
   endif
-  call mstdn#preview#show_image((s:p.index - 1 + a:delta + s:p.media) % s:p.media + 1)
+  if s:p.index == 0
+    let n = a:delta > 0 ? 1 : s:p.media
+  else
+    let n = (s:p.index - 1 + a:delta + s:p.media) % s:p.media + 1
+  endif
+  call mstdn#preview#show_image(n)
+  call s:show_thumbs()
 endfunction
 
 " Close the popup when the cursor really moved (not on the events that
@@ -142,6 +156,10 @@ function! mstdn#preview#scroll(delta) abort
     let first = max([1, min([pos.firstline + a:delta, last - pos.core_height + 1])])
     call popup_setoptions(s:p.text, #{firstline: first})
   endif
+  if s:p.thumbs > 0
+    " (An image of the terminal does not scroll with the text.)
+    call s:show_thumbs()
+  endif
   return 1
 endfunction
 
@@ -153,6 +171,7 @@ function! mstdn#preview#close() abort
   let s:p = {}
   silent! autocmd! mstdn-preview
   call s:close_image(p)
+  call s:close_thumbs(p)
   call s:close_win(p.text)
 endfunction
 
@@ -201,9 +220,11 @@ function! s:text_width(lines) abort
   return max([30, min([w, s:option('popup_width', 78), &columns - 6])])
 endfunction
 
-function! s:open_text(lines) abort
+" The popup of the text: {lines}, at most half the screen high, and {extra}
+" lines more.
+function! s:open_text(lines, extra = 0) abort
   let width = s:text_width(a:lines)
-  let maxheight = max([5, (&lines - &cmdheight) / 2 - 2])
+  let maxheight = max([5, (&lines - &cmdheight) / 2 - 2]) + a:extra
   if !has('nvim')
     let winid = popup_create(a:lines, #{
           \ line: 'cursor+1', col: 'cursor', pos: 'topleft',
@@ -310,6 +331,92 @@ function! s:place(r, rows, cols) abort
   return [max([a:r.line, min([tl, a:r.line + a:r.height - h])]), col]
 endfunction
 
+" --- Thumbnails ---
+
+" The screen position of the thumbnails ([row, col]), or [] when their lines
+" are not all shown (the popup scrolled, or cut).
+function! s:thumbs_pos() abort
+  redraw
+  let first = screenpos(s:p.text, s:p.tlnum, 1)
+  let last = screenpos(s:p.text, s:p.tlnum + s:p.thumbs - 1, 1)
+  if first.row == 0 || last.row != first.row + s:p.thumbs - 1
+    return []
+  endif
+  if !has('nvim')
+    " screenpos() of a popup leaves out its border and padding.
+    let pos = popup_getpos(s:p.text)
+    return [first.row + pos.core_line - pos.line, pos.core_col]
+  endif
+  return [first.row, first.col]
+endfunction
+
+" (Re)draw the thumbnails, the one of the image shown framed.
+function! s:show_thumbs() abort
+  call s:close_thumbs(s:p)
+  if empty(s:thumbs_pos())
+    return
+  endif
+  let cell = s:cell()
+  let s:token += 1
+  let s:p.ttoken = s:token
+  let s:kitty_id += 1
+  let req = #{backend: s:p.backend, cols: s:text_width(s:p.lines), rows: s:p.thumbs,
+        \ cellWidth: cell[0], cellHeight: cell[1], exact: cell[2],
+        \ kittyId: s:kitty_id, selected: s:p.index}
+  call goda_mstdn#notify('thumbnails', s:p.bufnr, s:p.id, req, s:token)
+endfunction
+
+" The thumbnails prepared by the binary: #{file, width, height, cols, rows}.
+function! mstdn#preview#_thumbs(token, res) abort
+  if empty(s:p) || get(s:p, 'ttoken', -1) != a:token
+    call delete(a:res.file)
+    return
+  endif
+  try
+    call s:close_thumbs(s:p)
+    let pos = s:thumbs_pos()
+    if empty(pos)
+      return
+    endif
+    let [row, col] = pos
+    if s:p.backend ==# 'vim'
+      let s:p.timage = popup_create('', #{
+            \ line: row, col: col, pos: 'topleft', fixed: 1,
+            \ image: #{data: readblob(a:res.file), width: a:res.width, height: a:res.height},
+            \ zindex: 202,
+            \ })
+    elseif s:p.backend ==# 'nvim'
+      let s:p.timg = luaeval('vim.ui.img.set(vim.fn.readblob(_A[1]), {row = _A[2], col = _A[3], width = _A[4], height = _A[5], zindex = 250})',
+            \ [a:res.file, row, col, a:res.cols, a:res.rows])
+    elseif s:p.backend ==# 'kitty'
+      let seq = join(readfile(a:res.file, 'b'), "\n")
+      let s:p.tkitty = matchstr(seq, 'i=\zs\d\+')
+      call s:write_term("\e7" .. printf("\e[%d;%dH", row, col) .. seq .. "\e8")
+    endif
+  catch
+    call mstdn#internal#msg('thumbnails: ' .. v:exception, 'ERROR')
+  finally
+    call delete(a:res.file)
+  endtry
+endfunction
+
+function! s:close_thumbs(p) abort
+  if !empty(a:p.tkitty)
+    call s:write_term(printf("\e_Ga=d,d=I,i=%s,q=2\e\\", a:p.tkitty))
+    let a:p.tkitty = 0
+  endif
+  if !empty(a:p.timg)
+    call luaeval('vim.ui.img.del(_A)', a:p.timg)
+    let a:p.timg = 0
+  endif
+  if a:p.timage != 0
+    call popup_close(a:p.timage)
+    let a:p.timage = 0
+  endif
+endfunction
+
+" --- The image selected ---
+
 function! mstdn#preview#show_image(n) abort
   let s:p.index = a:n
   let maxcols = s:option('image_max_cols', 0)
@@ -338,7 +445,7 @@ function! mstdn#preview#show_image(n) abort
 endfunction
 
 function! mstdn#preview#_error(token, msg) abort
-  if !empty(s:p) && get(s:p, 'token', -1) == a:token
+  if !empty(s:p) && (get(s:p, 'token', -1) == a:token || get(s:p, 'ttoken', -1) == a:token)
     call mstdn#internal#msg(a:msg, 'ERROR')
   endif
 endfunction

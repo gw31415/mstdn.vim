@@ -91,11 +91,13 @@ lost. Wiping out the buffer (|:bwipeout|) closes the timeline.
 author, the time, the content warning and the content, the counts, the
 media and the URL. It closes when the cursor moves.
 
-The image takes the largest free area next to the popup (below, above,
-at the right or at the left of it, not on the line of the cursor), as
-large as the area lets it (at most 3 times its size), its shape kept. The
-preview of the image is downloaded when it has the pixels shown, else the
-image itself.
+The thumbnails of the media (their previews) are side by side under the
+text. <C-j> and <C-k> (|mstdn#preview#next()|) select one: its frame is
+colored, and the image is shown in full next to the popup, in its largest
+free area (below, above, at the right or at the left of it, not on the
+line of the cursor), as large as the area lets it (at most 3 times its
+size), its shape kept. The preview is downloaded when it has the pixels
+shown, else the original.
 
 The images of the status are shown in the way |g:mstdn#image_backend|
 chooses:
@@ -106,8 +108,9 @@ chooses:
 		Konsole...), written to the terminal by mstdn.vim
 	none	no images: their descriptions only
 
-"auto" chooses the first that works. In tmux it is "none": tmux does not
-pass the images through.
+"auto" chooses the way of the editor ("vim" with |+image|, "nvim" with
+vim.ui.img) if it has one, else "kitty" if the terminal is one of those
+above (not in tmux: it does not pass the images through), else "none".
 
 ==============================================================================
 6. MAPPINGS						*mstdn-mappings*
@@ -116,7 +119,7 @@ In a timeline (unless |g:mstdn_no_default_mappings|):
 
 	<CR>		LOAD MORE, or the popup of the status
 	K		the popup of the status (open / close)
-	<C-j> <C-k>	the next / previous image in the popup
+	<C-j> <C-k>	show the next / previous image of the popup in full
 	<C-d> <C-u>	scroll the popup, while it is open
 	f		favourite / unfavourite
 	B		boost / unboost
@@ -139,6 +142,9 @@ g:mstdn#cell_pixels				*g:mstdn#cell_pixels*
 g:mstdn#image_max_cols				*g:mstdn#image_max_cols*
 g:mstdn#image_max_rows				*g:mstdn#image_max_rows*
 	The most columns and lines of an image (default 0: no limit).
+
+g:mstdn#thumbnail_rows				*g:mstdn#thumbnail_rows*
+	The lines of the thumbnails in the popup (default 5).
 
 g:mstdn#popup_width				*g:mstdn#popup_width*
 	The width of the popup (default 78).

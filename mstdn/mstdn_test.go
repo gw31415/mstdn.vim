@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -53,6 +54,9 @@ func (e *editor) Notify(ctx context.Context, fn string, args ...any) error {
 	case "mstdn#preview#_image":
 		res := args[1].(map[string]any)
 		e.calls = append(e.calls, fmt.Sprintf("image %dx%d %dx%d room %d", res["width"], res["height"], res["cols"], res["rows"], res["room"]))
+	case "mstdn#preview#_thumbs":
+		res := args[1].(map[string]any)
+		e.calls = append(e.calls, fmt.Sprintf("thumbs %dx%d %dx%d", res["width"], res["height"], res["cols"], res["rows"]))
 	case "mstdn#preview#_error":
 		e.calls = append(e.calls, fmt.Sprint("image error: ", args[1]))
 	case "mstdn#internal#apply":
@@ -242,9 +246,8 @@ func TestPlugin(t *testing.T) {
 	}
 }
 
-// The image of a status: its preview first, in the place of the original,
-// when the original is to be downloaded; the preview only, when it has
-// the pixels shown.
+// The image of a status: the preview when it has the pixels shown, else
+// the original; and the thumbnails side by side.
 func TestImage(t *testing.T) {
 	srv := fakemastodon.NewRich(20, "")
 	defer srv.Close()
@@ -262,7 +265,7 @@ func TestImage(t *testing.T) {
 	waitFor(t, "login", func() bool { u, _ := call("users"); return fmt.Sprint(u) == "["+user+"]" })
 	call("open", int64(1), "mstdn://"+user+"/home")
 	waitFor(t, "the timeline", func() bool { return len(e.lines(1)) == 21 })
-	gets := func() []string {
+	gets := func() string {
 		srv.Mu().Lock()
 		defer srv.Mu().Unlock()
 		var g []string
@@ -271,32 +274,48 @@ func TestImage(t *testing.T) {
 				g = append(g, strings.TrimPrefix(r, "GET /media/"))
 			}
 		}
-		return g
+		sort.Strings(g)
+		return fmt.Sprint(g)
 	}
 	images := func() int { return strings.Count(e.messages(), "image ") }
 
-	// Status 8: 800x600 (preview 400x300), in 60x20 cells of 8x16: 427x320
-	// on the screen. The preview, then the original.
-	req := map[string]any{"backend": "kitty", "rooms": []any{map[string]any{"rows": 20, "cols": 60}, map[string]any{"rows": 2, "cols": 2}},
-		"cellWidth": 8, "cellHeight": 16, "exact": true, "kittyId": 1}
-	if _, err := call("image", int64(1), "8", int64(1), req, int64(1)); err != nil {
+	// The thumbnails of status 8: 400x300, 300x450 and 400x300, 4 lines
+	// of 8x16 high (85, 42 and 85 pixels wide), a cell between them.
+	strip := map[string]any{"backend": "kitty", "cols": 40, "rows": 4, "cellWidth": 8, "cellHeight": 16, "exact": true, "kittyId": 2, "selected": 2}
+	if _, err := call("thumbnails", int64(1), "8", strip, int64(1)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the images", func() bool { return images() == 2 })
-	if g := fmt.Sprint(gets()); g != "[8-1-small.png 8-1.png]" {
-		t.Fatal(g)
-	}
-	if m := e.messages(); !strings.Contains(m, "image 400x300 54x20 room 0\nimage 426x320 54x20 room 0") {
+	waitFor(t, "the thumbnails", func() bool { return strings.Contains(e.messages(), "thumbs ") })
+	if m := e.messages(); !strings.Contains(m, "thumbs 232x64 29x4") {
 		t.Fatalf("%q", m)
 	}
-	// Again: the original, kept.
-	call("image", int64(1), "8", int64(1), req, int64(2))
-	waitFor(t, "the image kept", func() bool { return images() == 3 })
-	// Smaller: the preview has the pixels.
+	// Too wide for 20 columns: lower.
+	strip["cols"] = 20
+	call("thumbnails", int64(1), "8", strip, int64(1))
+	waitFor(t, "the thumbnails lower", func() bool { return strings.Contains(e.messages(), "thumbs 160x48 20x3") })
+	if g := gets(); g != "[8-1-small.png 8-2-small.png 8-3-small.png]" {
+		t.Fatal(g)
+	}
+
+	// Status 8: 800x600 (preview 400x300), in 60x20 cells of 8x16: 427x320
+	// on the screen: the original.
+	req := map[string]any{"backend": "kitty", "rooms": []any{map[string]any{"rows": 20, "cols": 60}, map[string]any{"rows": 2, "cols": 2}},
+		"cellWidth": 8, "cellHeight": 16, "exact": true, "kittyId": 1}
+	if _, err := call("image", int64(1), "8", int64(1), req, int64(2)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the image", func() bool { return images() == 1 })
+	if m := e.messages(); !strings.Contains(m, "image 426x320 54x20 room 0") {
+		t.Fatalf("%q", m)
+	}
+	if g := gets(); g != "[8-1-small.png 8-1.png 8-2-small.png 8-3-small.png]" {
+		t.Fatal(g)
+	}
+	// Smaller: the preview has the pixels (downloaded for the thumbnails).
 	req["rooms"] = []any{map[string]any{"rows": 10, "cols": 30}}
 	call("image", int64(1), "8", int64(2), req, int64(3))
-	waitFor(t, "the preview", func() bool { return images() == 4 })
-	if g := fmt.Sprint(gets()); g != "[8-1-small.png 8-1.png 8-2-small.png]" {
+	waitFor(t, "the preview", func() bool { return images() == 2 })
+	if g := gets(); g != "[8-1-small.png 8-1.png 8-2-small.png 8-3-small.png]" {
 		t.Fatal(g)
 	}
 }

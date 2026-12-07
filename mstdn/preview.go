@@ -3,7 +3,9 @@ package mstdn
 import (
 	"context"
 	"fmt"
+	"image"
 	"os"
+	"sync"
 
 	"github.com/Shougo/goda.vim/sdk"
 
@@ -61,19 +63,94 @@ func (p *Plugin) image(ctx context.Context, params []any) (any, error) {
 			return nil
 		}
 		url := p.imageURL(m, req)
-		// The original to download: the preview first, in its place (and
-		// replaced by it), not a blank while it comes.
-		if url == m.URL && m.PreviewURL != "" && m.PreviewURL != url {
-			if _, ok := p.images.Get(url); !ok {
-				show(m.PreviewURL) // (Its error: the original may still come.)
-			}
-		}
 		if err := show(url); err != nil {
 			p.notify("mstdn#preview#_error", token, err.Error())
 		}
 		return nil
 	})
 	return nil, nil
+}
+
+// thumbnails(bufnr, id, request, token) puts the previews of the media of
+// the status side by side as imageview.StripRequest asks, and gives them to
+// mstdn#preview#_thumbs(token, result), or the error to
+// mstdn#preview#_error(token, message).
+func (p *Plugin) thumbnails(ctx context.Context, params []any) (any, error) {
+	_, s, err := p.statusAt(params)
+	if err != nil {
+		return nil, err
+	}
+	var req imageview.StripRequest
+	var token any
+	if err := sdk.DecodeArgs(params[2:], &req, &token); err != nil {
+		return nil, err
+	}
+	media := s.Target().Media
+	if len(media) == 0 {
+		return nil, fmt.Errorf("no media")
+	}
+	p.background(func() error {
+		imgs := make([]image.Image, len(media))
+		var wg sync.WaitGroup
+		for i, m := range media {
+			url := m.PreviewURL
+			if url == "" && m.Type == "image" {
+				url = m.URL
+			}
+			if url == "" {
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if data, err := p.download(url); err == nil {
+					imgs[i] = imageview.Decode(data)
+				}
+			}()
+		}
+		wg.Wait()
+		dir, err := p.tmpDir()
+		if err == nil {
+			var res imageview.Result
+			if res, err = imageview.Strip(imgs, req, dir); err == nil {
+				p.notify("mstdn#preview#_thumbs", token, map[string]any{
+					"file": res.File, "width": int64(res.Width), "height": int64(res.Height),
+					"cols": int64(res.Cols), "rows": int64(res.Rows),
+				})
+				return nil
+			}
+		}
+		p.notify("mstdn#preview#_error", token, err.Error())
+		return nil
+	})
+	return nil, nil
+}
+
+// download returns the data of url, downloaded once.
+func (p *Plugin) download(url string) ([]byte, error) {
+	if data, ok := p.images.Get(url); ok {
+		return data, nil
+	}
+	data, err := p.client.Download(p.ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	p.images.Put(url, data)
+	return data, nil
+}
+
+// tmpDir is the directory of the images prepared, made the first time.
+func (p *Plugin) tmpDir() (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tmp == "" {
+		dir, err := os.MkdirTemp("", "mstdn-vim-")
+		if err != nil {
+			return "", err
+		}
+		p.tmp = dir
+	}
+	return p.tmp, nil
 }
 
 // imageURL is the URL of the image of the media m to show as req asks: the
@@ -93,25 +170,14 @@ func (p *Plugin) prepare(m api.Media, url string, req imageview.Request) (imagev
 	if url == "" {
 		return imageview.Result{}, fmt.Errorf("the media has no image")
 	}
-	data, ok := p.images.Get(url)
-	if !ok {
-		var err error
-		if data, err = p.client.Download(p.ctx, url); err != nil {
-			return imageview.Result{}, err
-		}
-		p.images.Put(url, data)
+	data, err := p.download(url)
+	if err != nil {
+		return imageview.Result{}, err
 	}
-	p.mu.Lock()
-	if p.tmp == "" {
-		dir, err := os.MkdirTemp("", "mstdn-vim-")
-		if err != nil {
-			p.mu.Unlock()
-			return imageview.Result{}, err
-		}
-		p.tmp = dir
+	dir, err := p.tmpDir()
+	if err != nil {
+		return imageview.Result{}, err
 	}
-	dir := p.tmp
-	p.mu.Unlock()
 	w, h := m.Size()
 	return imageview.PrepareAs(data, req, w, h, dir)
 }

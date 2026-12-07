@@ -7,8 +7,9 @@ Mastodon client for Vim/Neovim, on [goda.vim](https://github.com/Shougo/goda.vim
 - A timeline is a buffer: `:edit mstdn://alice@mstdn.jp/home`.
 - Statuses come in real time, and only the lines that change are redrawn:
   the cursor stays on its status.
-- `K` shows a status in full in a popup, with its images (Vim's image
-  popups, Neovim's `vim.ui.img`, or the kitty graphics protocol).
+- `K` shows a status in full in a popup, with the thumbnails of its images;
+  `<C-j>`/`<C-k>` show one in full in the free space of the screen (Vim's
+  image popups, Neovim's `vim.ui.img`, or the kitty graphics protocol).
 - The connection is kept alive and comes back by itself.
 
 ## Requirements
@@ -84,7 +85,7 @@ your favourites (`▸`) and boosts (`↻`).
 | ---------------- | ------------------------------------------------- |
 | `<CR>`           | LOAD MORE, or the popup of the status             |
 | `K`              | the popup of the status (open / close)            |
-| `<C-j>` `<C-k>`  | the next / previous image in the popup            |
+| `<C-j>` `<C-k>`  | show the next / previous image in full            |
 | `<C-d>` `<C-u>`  | scroll the popup (while it is open)               |
 | `f`              | favourite / unfavourite                           |
 | `B`              | boost / unboost                                   |
@@ -125,6 +126,7 @@ call mstdn#request#post('alice@mstdn.jp', #{status: 'look', media_ids: [id]})
 | `g:mstdn#image_max_cols`  | `0`      | the most columns an image takes (0: no limit)    |
 | `g:mstdn#image_max_rows`  | `0`      | the most lines an image takes (0: no limit)      |
 | `g:mstdn#popup_width`     | `78`     | the width of the popup                           |
+| `g:mstdn#thumbnail_rows`  | `5`      | the lines of the thumbnails in the popup         |
 | `g:mstdn_no_default_mappings` | `0`  | no default mappings                              |
 
 The colors: `MstdnFavourited`, `MstdnBoosted`, `MstdnPopup`,

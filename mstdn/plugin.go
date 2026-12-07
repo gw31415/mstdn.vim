@@ -131,8 +131,9 @@ func (p *Plugin) Handlers() map[string]sdk.Handler {
 		"reconnect":      p.notified(p.reconnect),
 		"redraw":         p.notified(p.redraw),
 		// The popup of a status.
-		"detail": p.handler(p.detail),
-		"image":  p.notified(p.image),
+		"detail":     p.handler(p.detail),
+		"image":      p.notified(p.image),
+		"thumbnails": p.notified(p.thumbnails),
 	}
 }
 
