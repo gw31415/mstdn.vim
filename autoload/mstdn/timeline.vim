@@ -224,6 +224,7 @@ function! mstdn#timeline#help() abort
         \ ['gx', 'open the status in the browser (the popup open: a link of it)'],
         \ ['<Esc>', 'close the popup'],
         \ ['<C-f> <C-b>', 'scroll the popup'],
+        \ ['<C-n> <C-p>', 'the next / previous media of the popup'],
         \ ['<F1>', 'these keys'],
         \ [':e', 'connect and load the timeline again'],
         \ [ll .. 'r', 'reply'],

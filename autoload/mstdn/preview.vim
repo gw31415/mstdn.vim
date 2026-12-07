@@ -140,7 +140,7 @@ function! s:hints() abort
   let ll = get(g:, 'maplocalleader', '\')
   let h = ['<Esc> close']
   if s:p.images && s:p.backend !=# 'none'
-    call add(h, ll .. 'e image')
+    call add(h, ll .. 'e <C-n> <C-p> media')
   endif
   if s:p.cw
     call add(h, ll .. 'x ' .. (s:p.show.text ? 'hide' : 'show') .. ' CW')

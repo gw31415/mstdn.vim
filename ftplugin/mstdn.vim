@@ -62,9 +62,14 @@ for [s:key, s:name] in s:maps
   let b:undo_ftplugin ..= ' | silent! nunmap <buffer> ' .. s:key
 endfor
 unlet s:maps s:key s:name
-" While the popup is open: <Esc> closes it, <C-f> and <C-b> scroll it.
+" While the popup is open: <Esc> closes it, <C-f> and <C-b> scroll it,
+" <C-n> and <C-p> select the next and previous media (like a completion
+" menu).
 nnoremap <buffer><silent><expr> <Esc> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#close()<CR>' : '<Esc>'
 nnoremap <buffer><silent><expr> <C-f> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#page(v:count1)<CR>' : '<C-f>'
 nnoremap <buffer><silent><expr> <C-b> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#page(-v:count1)<CR>' : '<C-b>'
+nnoremap <buffer><silent><expr> <C-n> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#next(v:count1)<CR>' : '<C-n>'
+nnoremap <buffer><silent><expr> <C-p> mstdn#preview#is_open() ? '<Cmd>call mstdn#preview#next(-v:count1)<CR>' : '<C-p>'
 let b:undo_ftplugin ..= ' | silent! nunmap <buffer> <Esc>'
       \ .. ' | silent! nunmap <buffer> <C-f> | silent! nunmap <buffer> <C-b>'
+      \ .. ' | silent! nunmap <buffer> <C-n> | silent! nunmap <buffer> <C-p>'

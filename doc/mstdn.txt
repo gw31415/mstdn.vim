@@ -115,7 +115,7 @@ which of its links to open.
 
 The thumbnails of the media (their previews) are side by side under the
 text. `<LocalLeader>e` (|mstdn#preview#image()|; with a count, the media of
-that number) selects one: its frame is
+that number), and <C-n> and <C-p> while the popup is open, select one: its frame is
 colored, and the image is shown in full next to the popup, in its largest
 free area (below, above, at the right or at the left of it, not on the
 line of the cursor), as large as the area lets it (at most 3 times its
@@ -152,6 +152,8 @@ search, yank, select, mark, fold...) stay as they are:
 			one of its links (opens the URL)
 	<Esc>		close the popup (while it is open)
 	<C-f> <C-b>	scroll the popup by a page (while it is open)
+	<C-n> <C-p>	the next / previous media, in full (while the popup
+			is open: like the completion menu)
 	<F1>		these keys (help)
 	:e		connect again and load the timeline again (reads
 			it again)
@@ -183,7 +185,7 @@ They are mapped to these, to map other keys to:
 
 These have no key: <Plug>(mstdn-bookmark) (bookmark / unbookmark),
 <Plug>(mstdn-media-next) and <Plug>(mstdn-media-prev) (the next /
-previous media), <Plug>(mstdn-yank-url) (the URL of the status into
+previous media, with the popup closed too), <Plug>(mstdn-yank-url) (the URL of the status into
 |v:register|). For example, in `after/ftplugin/mstdn.vim`: >
 
 	nmap <buffer> yu <Plug>(mstdn-yank-url)

@@ -103,6 +103,7 @@ move, search, yank, select, mark, fold...) stay as they are.
 | `gx`            | open the status in the browser (popup: a link)  | open the URL              |
 | `<Esc>`         | close the popup (while it is open)              | cancel                    |
 | `<C-f>` `<C-b>` | scroll the popup by a page (while it is open)   | scroll by a page          |
+| `<C-n>` `<C-p>` | the next / previous media (while it is open)    | completion menu           |
 | `<F1>`          | the keys                                        | help                      |
 | `:e`            | connect again and load the timeline again       | read again                |
 
