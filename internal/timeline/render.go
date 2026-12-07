@@ -12,20 +12,36 @@ import (
 // authorWidth is the width of the column of the author (with "@").
 const authorWidth = 16
 
-// LoadMoreLine is the line of a LOAD MORE.
-const LoadMoreLine = "      ⋯ LOAD MORE ⋯"
+// The lines of a LOAD MORE: at the end (the older statuses), between
+// statuses (those missed while not connected), and being fetched.
+const (
+	LoadMoreLine    = "            ⋯ LOAD MORE: older ⋯"
+	LoadMoreGapLine = "            ⋯ LOAD MORE: missed while disconnected ⋯"
+	LoadingLine     = "            ⋯ loading… ⋯"
+)
+
+// loadMoreLine is the line of the LOAD MORE it, the last item or not.
+func loadMoreLine(it Item, last bool) string {
+	switch {
+	case it.Loading:
+		return LoadingLine
+	case last:
+		return LoadMoreLine
+	}
+	return LoadMoreGapLine
+}
 
 // Clock is the time of the editor (the tests change it).
 var Clock = time.Now
 
-// shortTime is "15:04" today, "01/02" before.
+// shortTime is "01/02 15:04", without the date today.
 func shortTime(t time.Time) string {
 	t = t.Local()
 	now := Clock().Local()
 	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
-		return t.Format("15:04")
+		return "      " + t.Format("15:04")
 	}
-	return t.Format("01/02")
+	return t.Format("01/02 15:04")
 }
 
 // oneLine joins the lines of text, and the spaces in a row.
@@ -57,10 +73,11 @@ func mediaLabel(media []api.Media) string {
 	return fmt.Sprintf("[%d media]", len(media))
 }
 
-// Line is the line of an item:
+// Line is the line of an item: what is about the status before its text,
+// which may not fit in the window.
 //
-//	18:04 @alice           ↳ Hello, world! [1 img]
-//	18:05 @bob             ↻ CW: spoiler (↻ @carol)
+//	      18:04 @alice           ↳ [1 img] Hello, world!
+//	12/06 18:05 @bob             ↻@carol (edited) CW: spoiler
 func Line(it Item) string {
 	if it.LoadMore {
 		return LoadMoreLine
@@ -72,30 +89,35 @@ func Line(it Item) string {
 	b.WriteString(" ")
 	b.WriteString(author(t.Author.Username))
 	if s.Reblog != nil {
-		b.WriteString("↻ ")
+		b.WriteString("↻@" + s.Author.Username + " ")
 	}
 	if t.InReplyToID != "" {
 		b.WriteString("↳ ")
+	}
+	if m := mediaLabel(t.Media); m != "" {
+		b.WriteString(m + " ")
+	}
+	if !t.EditedAt.IsZero() {
+		b.WriteString("(edited) ")
 	}
 	if t.SpoilerText != "" {
 		b.WriteString("CW: " + oneLine(t.SpoilerText))
 	} else {
 		b.WriteString(oneLine(api.Text(t.Content)))
 	}
-	if m := mediaLabel(t.Media); m != "" {
-		b.WriteString(" " + m)
-	}
-	if !t.EditedAt.IsZero() {
-		b.WriteString(" (edited)")
-	}
-	if s.Reblog != nil {
-		b.WriteString(" (↻ @" + s.Author.Username + ")")
-	}
 	return b.String()
 }
 
-// Detail is the status in full, for its popup.
-func Detail(s *api.Status) []string {
+// Hidden says whether the popup of s hides some of it (behind its CW, or
+// its media marked sensitive) until it is revealed.
+func Hidden(s *api.Status) bool {
+	t := s.Target()
+	return t.SpoilerText != "" || (t.Sensitive && len(t.Media) > 0)
+}
+
+// Detail is the status in full, for its popup; what is behind its CW is
+// shown only when reveal.
+func Detail(s *api.Status, reveal bool) []string {
 	t := s.Target()
 	var lines []string
 	add := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
@@ -124,7 +146,11 @@ func Detail(s *api.Status) []string {
 		add("CW: %s", oneLine(t.SpoilerText))
 		add("")
 	}
-	lines = append(lines, strings.Split(api.Text(t.Content), "\n")...)
+	if t.SpoilerText != "" && !reveal {
+		add("(hidden: x shows it)")
+	} else {
+		lines = append(lines, strings.Split(api.Text(t.Content), "\n")...)
+	}
 	add("")
 	var marks []string
 	if t.Favourited {
@@ -146,7 +172,15 @@ func Detail(s *api.Status) []string {
 		if desc == "" {
 			desc = "(no description)"
 		}
+		if t.Sensitive && !reveal {
+			desc = "(sensitive: x shows it) " + desc
+		}
 		add("[%d] %s: %s", i+1, m.Type, desc)
+	}
+	if t.SpoilerText == "" || reveal {
+		for _, l := range api.Links(t.Content) {
+			add("→ %s", l)
+		}
 	}
 	if t.URL != "" {
 		add("%s", t.URL)

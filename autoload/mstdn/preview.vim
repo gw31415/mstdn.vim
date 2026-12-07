@@ -84,60 +84,154 @@ function! mstdn#preview#toggle(lnum = line('.')) abort
   endif
 endfunction
 
-" Open the popup of the status of the line {lnum}.
-function! mstdn#preview#open(lnum = line('.')) abort
+" Open the popup of the status of the line {lnum}; with {reveal}, what its
+" CW and "sensitive" hide too.
+function! mstdn#preview#open(lnum = line('.'), reveal = 0) abort
   call mstdn#preview#close()
   let id = s:id(a:lnum)
   if empty(id) || id =~# '^loadmore-'
     return
   endif
-  let detail = goda_mstdn#request('detail', bufnr(), id)
-  let s:p = #{bufnr: bufnr(), id: id, curpos: getcurpos(), winid: win_getid(),
-        \ media: detail.media, index: 0,
+  let detail = goda_mstdn#request('detail', bufnr(), id, a:reveal ? v:true : v:false)
+  let s:p = #{bufnr: bufnr(), id: id, lnum: a:lnum, winid: win_getid(),
+        \ media: detail.media, images: detail.images, hidden: detail.hidden,
+        \ links: detail.links, reveal: a:reveal, index: 0, room: -1,
         \ backend: mstdn#preview#backend(), text: 0, image: 0, kitty: 0, img: 0,
         \ thumbs: 0, tlnum: 0, timage: 0, tkitty: 0, timg: 0}
   let lines = detail.lines
-  if detail.media > 0 && s:p.backend !=# 'none'
+  if detail.images && s:p.backend !=# 'none'
     " The thumbnails, side by side on blank lines at the end.
     let s:p.thumbs = s:option('thumbnail_rows', 5)
     let s:p.tlnum = len(lines) + 2
     let lines += [''] + repeat([''], s:p.thumbs)
   endif
   let s:p.lines = lines
-  let s:p.text = s:open_text(lines, s:p.thumbs + 1)
+  let s:p.row = win_screenpos(0)[0] + winline() - 1
+  let s:p.text = s:open_text(lines, s:p.thumbs + 1, s:hints())
   augroup mstdn-preview
     autocmd!
     autocmd CursorMoved,CursorMovedI * call s:moved()
     autocmd InsertEnter,BufLeave,VimResized,WinLeave * call mstdn#preview#close()
-    execute 'autocmd WinScrolled' win_getid() 'call mstdn#preview#close()'
+    execute 'autocmd WinScrolled' win_getid() 'call s:scrolled()'
   augroup END
   if s:p.thumbs > 0
     call s:show_thumbs()
   endif
 endfunction
 
-" Show the next ({delta} 1) or previous (-1) image.
-function! mstdn#preview#next(delta) abort
+" The keys of the popup, on its border.
+function! s:hints() abort
+  let h = ['q close']
+  if s:p.images && s:p.backend !=# 'none'
+    call add(h, ']i image')
+  endif
+  if s:p.hidden
+    call add(h, 'x show')
+  endif
+  if len(s:p.links) > 1
+    call add(h, 'gx links')
+  endif
+  return ' ' .. join(h, ' · ') .. ' '
+endfunction
+
+" x: show what the CW and "sensitive" hide.
+function! mstdn#preview#reveal() abort
   if empty(s:p)
-    call mstdn#preview#open()
+    if s:id(line('.')) !~# '^\%(loadmore-\)\=$'
+      call mstdn#preview#open(line('.'), 1)
+    endif
     return
   endif
-  if s:p.media == 0 || s:p.backend ==# 'none'
+  if !s:p.reveal && s:p.hidden
+    call s:reopen(s:p.lnum, 1)
+  endif
+endfunction
+
+" Open the popup again at {lnum} (its status moved there), with the image
+" that it showed.
+function! s:reopen(lnum, reveal) abort
+  let index = s:p.index
+  call mstdn#preview#open(a:lnum, a:reveal)
+  if !empty(s:p) && index > 0 && s:p.images && s:p.backend !=# 'none'
+    call mstdn#preview#show_image(index)
+    call s:show_thumbs()
+  endif
+endfunction
+
+" ]i [i: show the next ({delta} 1) or previous (-1) image, opening the
+" popup.
+function! mstdn#preview#next(delta) abort
+  if empty(s:p) || s:p.bufnr != bufnr() || s:p.lnum != line('.')
+    call mstdn#preview#open()
+    if empty(s:p)
+      return
+    endif
+  endif
+  if s:p.media == 0
+    call mstdn#internal#msg('no images', 'WARN')
+    return
+  endif
+  if !s:p.images
+    call mstdn#internal#msg('the images are marked sensitive: x shows them', 'WARN')
+    return
+  endif
+  if s:p.backend ==# 'none'
+    call mstdn#internal#msg('the images cannot be shown here (see :help g:mstdn#image_backend)', 'WARN')
     return
   endif
   if s:p.index == 0
     let n = a:delta > 0 ? 1 : s:p.media
   else
-    let n = (s:p.index - 1 + a:delta + s:p.media) % s:p.media + 1
+    let n = ((s:p.index - 1 + a:delta) % s:p.media + s:p.media) % s:p.media + 1
   endif
   call mstdn#preview#show_image(n)
   call s:show_thumbs()
 endfunction
 
-" Close the popup when the cursor really moved (not on the events that
-" opening a window or scrolling the popup causes).
+" gx: open the status in the browser, or a link of the popup.
+function! mstdn#preview#browse() abort
+  if empty(s:p) || len(s:p.links) < 2
+    call mstdn#timeline#map('browse')
+    return
+  endif
+  let i = inputlist(['Open:'] + map(copy(s:p.links), {i, l -> printf('%d. %s', i + 1, l)}))
+  if i >= 1 && i <= len(s:p.links)
+    call mstdn#timeline#open_url(s:p.links[i - 1])
+  endif
+endfunction
+
+" The lines of the timeline {bufnr} changed: the popup follows its status
+" (or closes when the cursor is not on it any more).
+function! mstdn#preview#_lines_changed(bufnr) abort
+  if empty(s:p) || s:p.bufnr != a:bufnr
+    return
+  endif
+  let lnum = index(getbufvar(a:bufnr, 'mstdn_ids', []), s:p.id) + 1
+  if lnum == s:p.lnum
+    return
+  endif
+  if lnum == 0 || !win_id2win(s:p.winid) || line('.', s:p.winid) != lnum
+    call mstdn#preview#close()
+    return
+  endif
+  " (Later: not while the lines change.)
+  let s:p.lnum = lnum
+  let p = s:p
+  call timer_start(0, {-> !empty(s:p) && s:p is p && win_getid() == p.winid
+        \ ? s:reopen(p.lnum, p.reveal) : 0})
+endfunction
+
+" Close the popup when the cursor moved to another line (not on the events
+" that opening a window or scrolling the popup causes, nor h and l).
 function! s:moved() abort
-  if !empty(s:p) && (win_getid() != s:p.winid || getcurpos() != s:p.curpos)
+  if !empty(s:p) && (win_getid() != s:p.winid || line('.') != s:p.lnum)
+    call mstdn#preview#close()
+  endif
+endfunction
+
+" The timeline scrolled: the popup is where the line of its status was.
+function! s:scrolled() abort
+  if !empty(s:p)
     call mstdn#preview#close()
   endif
 endfunction
@@ -178,8 +272,17 @@ endfunction
 
 " --- Windows: Vim popups, Neovim floats ---
 
+" (Of ambiguous width: two cells each with 'ambiwidth' double.)
 function! s:border() abort
-  return ['─', '│', '─', '│', '╭', '╮', '╯', '╰']
+  return &ambiwidth ==# 'double'
+        \ ? ['-', '|', '-', '|', '+', '+', '+', '+']
+        \ : ['─', '│', '─', '│', '╭', '╮', '╯', '╰']
+endfunction
+
+" The border of a float of Neovim.
+function! s:nvim_border() abort
+  let b = s:border()
+  return [b[4], b[0], b[5], b[1], b[6], b[2], b[7], b[3]]
 endfunction
 
 function! s:close_win(winid) abort
@@ -222,16 +325,32 @@ function! s:text_width(lines) abort
 endfunction
 
 " The popup of the text: {lines}, at most half the screen high, and {extra}
-" lines more.
-function! s:open_text(lines, extra = 0) abort
+" lines more, with {title} on its border; below the line of the cursor, or
+" above it when there is more room, from the start of the text of the
+" window (wherever the cursor is in the line).
+function! s:open_text(lines, extra, title) abort
   let width = s:text_width(a:lines)
   let maxheight = max([5, (&lines - &cmdheight) / 2 - 2]) + a:extra
+  let height = 0
+  for l in a:lines
+    let height += max([1, (strdisplaywidth(l) + width - 1) / width])
+  endfor
+  let height = min([height, maxheight])
+  let [wrow, wcol] = win_screenpos(0)
+  let row = wrow + winline() - 1
+  let col = wcol + getwininfo(win_getid())[0].textoff
+  " (Not over the status line and the command line.)
+  let below = &lines - &cmdheight - (&laststatus > 0 ? 1 : 0) - row
+  let above = row - 1
+  let up = height + 2 > below && above > below
+  let height = max([1, min([height, (up ? above : below) - 2])])
+  let col = max([1, min([col, &columns - width - 3])])
   if !has('nvim')
     let winid = popup_create(a:lines, #{
-          \ line: 'cursor+1', col: 'cursor', pos: 'topleft',
-          \ minwidth: width, maxwidth: width, maxheight: maxheight,
+          \ line: up ? row - 1 : row + 1, col: col, pos: up ? 'botleft' : 'topleft',
+          \ minwidth: width, maxwidth: width, maxheight: height, fixed: 1,
           \ wrap: 1, border: [], borderchars: s:border(), padding: [0, 1, 0, 1],
-          \ highlight: 'MstdnPopup', borderhighlight: ['MstdnPopupBorder'],
+          \ title: a:title, highlight: 'MstdnPopup', borderhighlight: ['MstdnPopupBorder'],
           \ scrollbar: 1, zindex: 200,
           \ })
     call setbufvar(winbufnr(winid), '&syntax', 'mstdn_detail')
@@ -240,27 +359,15 @@ function! s:open_text(lines, extra = 0) abort
   let buf = nvim_create_buf(v:false, v:true)
   call nvim_buf_set_lines(buf, 0, -1, v:true, a:lines)
   call setbufvar(buf, '&syntax', 'mstdn_detail')
-  let height = 0
-  for l in a:lines
-    let height += max([1, (strdisplaywidth(l) + width - 1) / width])
-  endfor
-  let height = min([height, maxheight])
-  let below = &lines - &cmdheight - screenrow() - 1
-  let above = screenrow() - 1
-  let up = height + 2 > below && above > below
-  if up
-    let height = min([height, above - 2])
-  else
-    let height = min([height, below - 2])
-  endif
+  " (row and col are 0-based, of the border.)
   let winid = nvim_open_win(buf, v:false, #{
-        \ relative: 'cursor', row: up ? 0 : 1, col: 0, anchor: up ? 'SW' : 'NW',
-        \ width: width, height: max([1, height]), style: 'minimal', border: 'rounded',
-        \ focusable: v:false, zindex: 200,
+        \ relative: 'editor', row: up ? row - height - 3 : row, col: col - 1,
+        \ width: width, height: height, style: 'minimal', border: s:nvim_border(),
+        \ title: a:title, title_pos: 'right', focusable: v:false, zindex: 200,
         \ })
   call setwinvar(winid, '&wrap', 1)
   call setwinvar(winid, '&linebreak', 1)
-  call setwinvar(winid, '&winhighlight', 'Normal:MstdnPopup,FloatBorder:MstdnPopupBorder')
+  call setwinvar(winid, '&winhighlight', 'Normal:MstdnPopup,FloatBorder:MstdnPopupBorder,FloatTitle:MstdnPopupTitle')
   " Not see-through with a global 'winblend': the text would mix with the timeline.
   call setwinvar(winid, '&winblend', 0)
   return winid
@@ -280,7 +387,7 @@ function! s:open_blank(line, col, rows, cols, title) abort
   let buf = nvim_create_buf(v:false, v:true)
   let winid = nvim_open_win(buf, v:false, #{
         \ relative: 'editor', row: a:line - 1, col: a:col - 1,
-        \ width: a:cols, height: a:rows, style: 'minimal', border: 'rounded',
+        \ width: a:cols, height: a:rows, style: 'minimal', border: s:nvim_border(),
         \ title: a:title, title_pos: 'center', focusable: v:false, zindex: 201,
         \ })
   call setwinvar(winid, '&winhighlight', 'Normal:MstdnPopup,FloatBorder:MstdnPopupBorder')
@@ -300,7 +407,7 @@ function! s:rooms() abort
   let top = &showtabline == 2 || (&showtabline == 1 && tabpagenr('$') > 1) ? 2 : 1
   " (Above the status line and the command line.)
   let bottom = &lines - &cmdheight - (&laststatus > 0 ? 1 : 0)
-  let cur = screenrow()
+  let cur = s:p.row
   let rooms = []
   " Below and above the text.
   let first = tl + th
@@ -313,9 +420,10 @@ function! s:rooms() abort
     let last = cur - 1
   endif
   call add(rooms, #{kind: 'above', line: top, col: 1, height: last - top + 1, width: &columns})
-  " At the right and the left of the text.
-  call add(rooms, #{kind: 'right', line: top, col: tc + tw, height: bottom - top + 1, width: &columns - (tc + tw) + 1})
-  call add(rooms, #{kind: 'left', line: top, col: 1, height: bottom - top + 1, width: tc - 1})
+  " At the right and the left of the text: on its side of the cursor line.
+  let [first, last] = tl > cur ? [cur + 1, bottom] : [top, cur - 1]
+  call add(rooms, #{kind: 'right', line: first, col: tc + tw, height: last - first + 1, width: &columns - (tc + tw) + 1})
+  call add(rooms, #{kind: 'left', line: first, col: 1, height: last - first + 1, width: tc - 1})
   return rooms
 endfunction
 
@@ -424,7 +532,13 @@ function! mstdn#preview#show_image(n) abort
   let maxrows = s:option('image_max_rows', 0)
   let s:p.rooms = s:rooms()
   let rooms = []
-  for r in s:p.rooms
+  for i in range(len(s:p.rooms))
+    let r = s:p.rooms[i]
+    if s:p.room >= 0 && i != s:p.room
+      " (The room of the first image: the frame does not jump around.)
+      call add(rooms, #{rows: 0, cols: 0})
+      continue
+    endif
     let rows = r.height - 2
     let cols = r.width - 2
     if maxrows > 0
@@ -459,6 +573,7 @@ function! mstdn#preview#_image(token, res) abort
   endif
   try
     call s:close_image(s:p)
+    let s:p.room = a:res.room
     let [line, col] = s:place(s:p.rooms[a:res.room], a:res.rows, a:res.cols)
     let title = s:p.media > 1 ? printf(' %d/%d ', s:p.index, s:p.media) : ''
     if s:p.backend ==# 'vim'

@@ -8,8 +8,11 @@ Mastodon client for Vim/Neovim, on [goda.vim](https://github.com/Shougo/goda.vim
 - Statuses come in real time, and only the lines that change are redrawn:
   the cursor stays on its status.
 - `K` shows a status in full in a popup, with the thumbnails of its images;
-  `<C-j>`/`<C-k>` show one in full in the free space of the screen (Vim's
-  image popups, Neovim's `vim.ui.img`, or the kitty graphics protocol).
+  `]i`/`[i` show one in full in the free space of the screen (Vim's image
+  popups, Neovim's `vim.ui.img`, or the kitty graphics protocol).
+- The keys of Vim to move, search and yank work as ever: the actions take the
+  keys that would edit (`s` favourite, `R` boost, `r` reply, `i` post). `g?`
+  lists them.
 - The connection is kept alive and comes back by itself.
 
 ## Requirements
@@ -43,11 +46,15 @@ needed any more: mstdn.vim shows the images itself.
 
 ### Login
 
-Get an access token in the settings of your server ("Development"), then:
+Get an access token in the settings of your server ("Development", with the
+scopes read and write), then:
 
 ```vim
-:call mstdn#user#login('mstdn.jp', 'uve5PPpXih64o_hdOvFOEWqTP90m4QY0QokrHt3L9uar0_Ww')
+:call mstdn#user#login('mstdn.jp')
 ```
+
+It asks for the token (not shown, nor kept in the history). The timelines
+opened before then load.
 
 The tokens are kept in plain text in
 `$XDG_CACHE_HOME/mstdn.vim/users.json` (`~/.cache/mstdn.vim/users.json`),
@@ -72,37 +79,52 @@ readable only by you. (The users of the versions on denops log in again.)
 A line is a status:
 
 ```
-12:34 @gw31415         ↻ ↳ Hello #vim [2 img] (edited) (↻ @shougo)
+      12:34 @gw31415         ↻@shougo ↳ [2 img] (edited) Hello #vim
+12/06 09:15 @shougo          CW: spoiler
 ```
 
-`↻` is a boost (by `@shougo`), `↳` a reply. A status with a content
-warning shows only `CW: ...`; `K` shows the rest. The sign column shows
-your favourites (`▸`) and boosts (`↻`).
+The date (not today's) and the time, the author, then `↻@shougo` (a boost,
+by `@shougo`), `↳` (a reply), the media and "(edited)", before the text
+(which may not fit in the window). A status with a content warning shows
+only `CW: ...`. The sign column shows your favourites (`★`) and boosts
+(`↻`). The window bar (Neovim) or the status line (Vim) shows the timeline
+and its state: `● live`, `◌ connecting`, `○ disconnected, reconnecting`.
 
-### Mappings
+### Keys
 
-| Key              | Action                                            |
-| ---------------- | ------------------------------------------------- |
-| `<CR>`           | LOAD MORE, or the popup of the status             |
-| `K`              | the popup of the status (open / close)            |
-| `<C-j>` `<C-k>`  | show the next / previous image in full            |
-| `<C-d>` `<C-u>`  | scroll the popup (while it is open)               |
-| `f`              | favourite / unfavourite                           |
-| `B`              | boost / unboost                                   |
-| `gx`             | open the status in the browser                    |
-| `yu`             | yank the URL of the status                        |
-| `<C-r>`          | reconnect                                         |
-| `G`              | the end, and the statuses older than it           |
+The keys of Vim to move, search, yank, select and mark are kept. The actions
+take the keys that edit, which a timeline (not modifiable) has no use for,
+and the keys of Vim for the same thing (`K`, `gx`, `:edit`).
 
-`let g:mstdn_no_default_mappings = 1` to map them yourself, e.g.:
+| Key              | Action                                                 |
+| ---------------- | ------------------------------------------------------ |
+| `<CR>`           | the popup of the status / load the LOAD MORE           |
+| `K`              | the popup of the status (open / close)                 |
+| `]i` `[i`        | the next / previous image, in full                     |
+| `x`              | show what the content warning or "sensitive" hides     |
+| `q` `<Esc>`      | close the popup (while it is open)                     |
+| `<C-d>` `<C-u>`  | scroll the popup (while it is open)                    |
+| `s`              | favourite ("star") / unfavourite                       |
+| `R`              | boost ("reblog") / unboost, after asking               |
+| `r`              | reply                                                  |
+| `i`              | write a new status                                     |
+| `gx`             | open the status in the browser (popup open: a link)    |
+| `yu`             | yank the URL of the status                             |
+| `g?`             | the keys                                               |
+| `:e`             | connect again and load the timeline again              |
+
+They are `<Plug>(mstdn-...)` mappings (`:help mstdn-keys`); map other keys to
+them in `after/ftplugin/mstdn.vim`, or `let g:mstdn_no_default_mappings = 1`:
 
 ```vim
-autocmd FileType mstdn nnoremap <buffer> i <Plug>(mstdn-editor-open)
+nmap <buffer> f <Plug>(mstdn-favourite)
 ```
 
 ### Post
 
-With [mstdn-editor.vim](https://github.com/gw31415/mstdn-editor.vim), or:
+`i` in a timeline opens a window to write a status in (`r`: a reply); `:w`
+posts it. Or with [mstdn-editor.vim](https://github.com/gw31415/mstdn-editor.vim),
+or:
 
 ```vim
 :call mstdn#request#post('alice@mstdn.jp', #{status: 'Hello, world!'})

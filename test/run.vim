@@ -32,7 +32,7 @@ try
   execute 'edit mstdn://' .. s:user .. '/home'
   call s:check(&filetype ==# 'mstdn', 'filetype')
   call s:wait('line("$") == 21', 'the timeline')
-  call s:check(getline(1) =~# '^\d\d[:/]\d\d @bob_b \+status 30', 'line 1: ' .. getline(1))
+  call s:check(getline(1) =~# '^\%(\d\d/\d\d\|     \) \d\d:\d\d @bob_b \+status 30', 'line 1: ' .. getline(1))
   call s:check(getline('$') =~# 'LOAD MORE', 'LOAD MORE')
   call s:check(!&modifiable, 'modifiable')
 
@@ -64,9 +64,16 @@ try
   doautocmd CursorMoved
   call s:check(!mstdn#preview#is_open(), 'the popup closed')
 
-  " LOAD MORE at the end, with G.
+  " The keys on a line that is not a status: a message, not an error.
+  let s:n = line('$')
   normal G
-  call s:wait('line("$") == 32', 'LOAD MORE')
+  call s:check(getline('.') =~# 'LOAD MORE: older', 'the last LOAD MORE: ' .. getline('.'))
+  execute "normal s"
+  sleep 100m
+  call s:check(line('$') == s:n, 'G or s loads')
+  " LOAD MORE at the end, with <CR>.
+  execute "normal \<CR>"
+  call s:wait('line("$") == s:n + 10', 'LOAD MORE')
 
   " The buffer deleted.
   let s:bufnr = bufnr()

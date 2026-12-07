@@ -62,3 +62,31 @@ func attr(n *html.Node, key string) string {
 	}
 	return ""
 }
+
+// Links are the URLs that the HTML of a status links to, in full (Text
+// shows them shortened), but not its mentions and hashtags.
+func Links(content string) []string {
+	doc, err := html.Parse(strings.NewReader(content))
+	if err != nil {
+		return nil
+	}
+	var links []string
+	seen := map[string]bool{}
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "a" {
+			class := " " + attr(n, "class") + " "
+			href := attr(n, "href")
+			if (strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://")) &&
+				!strings.Contains(class, " mention ") && !strings.Contains(class, " hashtag ") && !seen[href] {
+				seen[href] = true
+				links = append(links, href)
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return links
+}

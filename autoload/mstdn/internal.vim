@@ -1,27 +1,78 @@
 " Internal: the functions the binary of mstdn.vim calls.
 
-" Show a message. {level} is "INFO" or "ERROR".
+" Show a message. {level} is "INFO", "WARN" or "ERROR".
 function! mstdn#internal#msg(msg, level) abort
   if has('nvim')
-    call v:lua.vim.notify('mstdn.vim: ' .. a:msg,
-          \ a:level ==# 'INFO' ? v:lua.vim.log.levels.INFO : v:lua.vim.log.levels.ERROR,
-          \ #{title: 'mstdn.vim'})
+    let level = a:level ==# 'INFO' ? v:lua.vim.log.levels.INFO
+          \ : a:level ==# 'WARN' ? v:lua.vim.log.levels.WARN : v:lua.vim.log.levels.ERROR
+    call v:lua.vim.notify('mstdn.vim: ' .. a:msg, level, #{title: 'mstdn.vim'})
   elseif a:level ==# 'INFO'
-    echo 'mstdn.vim: ' .. a:msg
+    " (One line: a longer one would wait for Enter.)
+    let msg = 'mstdn.vim: ' .. a:msg
+    if strdisplaywidth(msg) > v:echospace
+      while strdisplaywidth(msg) > v:echospace - 1
+        let msg = strcharpart(msg, 0, strcharlen(msg) - 1)
+      endwhile
+      let msg ..= '…'
+    endif
+    echo msg
   else
-    echohl ErrorMsg
+    execute 'echohl' a:level ==# 'WARN' ? 'WarningMsg' : 'ErrorMsg'
     echomsg 'mstdn.vim: ' .. a:msg
     echohl None
   endif
 endfunction
 
-function! s:define_signs() abort
-  if !empty(sign_getdefined('mstdn_fav'))
+" The state of the timeline {bufnr} changed: "live", "connecting"...
+function! mstdn#internal#state(bufnr, state) abort
+  if !bufloaded(a:bufnr)
     return
   endif
-  call sign_define('mstdn_fav', #{text: '▸', texthl: 'MstdnFavourited'})
-  call sign_define('mstdn_boost', #{text: '↻', texthl: 'MstdnBoosted'})
-  call sign_define('mstdn_favboost', #{text: '▸↻', texthl: 'MstdnFavourited'})
+  call setbufvar(a:bufnr, 'mstdn_state', a:state)
+  call s:placeholder(a:bufnr)
+  if !empty(win_findbuf(a:bufnr)) && mode() !~# '^c'
+    redrawstatus!
+  endif
+endfunction
+
+" The line of an empty timeline: what it waits for.
+function! s:placeholder(bufnr) abort
+  if !getbufvar(a:bufnr, 'mstdn_empty', 1)
+    return
+  endif
+  let state = getbufvar(a:bufnr, 'mstdn_state', '')
+  let text = state ==# 'live' ? '  (no statuses yet)'
+        \ : state ==# '' || state ==# 'connecting' ? '  (connecting…)'
+        \ : '  (' .. state .. ')'
+  if getbufline(a:bufnr, 1, '$') != [text]
+    call setbufvar(a:bufnr, '&modifiable', 1)
+    silent call deletebufline(a:bufnr, 1, '$')
+    call setbufline(a:bufnr, 1, text)
+    call setbufvar(a:bufnr, '&modifiable', 0)
+    call setbufvar(a:bufnr, '&modified', 0)
+  endif
+endfunction
+
+" {user} logged in: its timelines (empty when they were opened before) are
+" opened again.
+function! mstdn#internal#logged_in(user) abort
+  for info in getbufinfo(#{bufloaded: 1})
+    if stridx(info.name, 'mstdn://' .. a:user .. '/') == 0
+      call mstdn#timeline#_load(info.bufnr)
+    endif
+  endfor
+endfunction
+
+function! s:define_signs() abort
+  " (Signs of ambiguous width take two cells each with 'ambiwidth' double.)
+  let double = &ambiwidth ==# 'double'
+  if get(s:, 'signs_double', -1) == double
+    return
+  endif
+  let s:signs_double = double
+  call sign_define('mstdn_fav', #{text: double ? '*' : '★', texthl: 'MstdnFavourited'})
+  call sign_define('mstdn_boost', #{text: double ? 'R' : '↻', texthl: 'MstdnBoosted'})
+  call sign_define('mstdn_favboost', #{text: double ? '*R' : '★↻', texthl: 'MstdnFavourited'})
 endfunction
 
 " Change the lines of the timeline {bufnr} as {ops} say (see
@@ -90,6 +141,8 @@ function! s:apply(bufnr, ops, signs) abort
     endif
     call win_execute(winid, 'call winrestview(#{topline: 1})')
   endfor
+  call s:placeholder(a:bufnr)
+  call mstdn#preview#_lines_changed(a:bufnr)
   call s:define_signs()
   call sign_unplace('mstdn', #{buffer: a:bufnr})
   call sign_placelist(map(copy(a:signs),

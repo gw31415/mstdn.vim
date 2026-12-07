@@ -14,20 +14,45 @@ import (
 	"github.com/gw31415/mstdn.vim/internal/timeline"
 )
 
-// detail(bufnr, id) is the status in full, for its popup: {lines, media
-// (the number of attachments), url}.
+// detail(bufnr, id [, reveal]) is the status in full, for its popup:
+// {lines, media (the number of attachments), url, links (the URL of the
+// status, then those in it), hidden (the CW or the media are hidden),
+// images (the media are to be shown)}. reveal shows what is hidden.
 func (p *Plugin) detail(ctx context.Context, params []any) (any, error) {
 	_, s, err := p.statusAt(params)
 	if err != nil {
 		return nil, err
 	}
-	lines := timeline.Detail(s)
+	reveal := false
+	if len(params) > 2 {
+		switch v := params[2].(type) {
+		case bool:
+			reveal = v
+		default:
+			n, _ := sdk.Int(v)
+			reveal = n != 0
+		}
+	}
+	lines := timeline.Detail(s, reveal)
 	ls := make([]any, len(lines))
 	for i, l := range lines {
 		ls[i] = l
 	}
 	t := s.Target()
-	return map[string]any{"lines": ls, "media": int64(len(t.Media)), "url": t.URL}, nil
+	links := []any{}
+	if t.URL != "" {
+		links = append(links, t.URL)
+	}
+	if t.SpoilerText == "" || reveal {
+		for _, l := range api.Links(t.Content) {
+			links = append(links, l)
+		}
+	}
+	hidden := timeline.Hidden(s) && !reveal
+	return map[string]any{
+		"lines": ls, "media": int64(len(t.Media)), "url": t.URL, "links": links,
+		"hidden": hidden, "images": len(t.Media) > 0 && !hidden,
+	}, nil
 }
 
 // image(bufnr, id, n, request, token) prepares the n-th (from 1) media

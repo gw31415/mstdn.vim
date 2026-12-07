@@ -4,11 +4,13 @@ endif
 let g:loaded_mstdn = 1
 
 function! s:highlight() abort
-  highlight default MstdnFavourited ctermfg=217 guifg=#e86671 cterm=bold gui=bold
-  highlight default MstdnBoosted ctermfg=114 guifg=#98c379 cterm=bold gui=bold
+  " (Links: the colors follow the colorscheme, light or dark.)
+  execute 'highlight default link MstdnFavourited' (hlexists('DiagnosticWarn') ? 'DiagnosticWarn' : 'WarningMsg')
+  execute 'highlight default link MstdnBoosted' (hlexists('DiagnosticOk') ? 'DiagnosticOk' : 'MoreMsg')
   " The colors of the floating windows of the user.
   execute 'highlight default link MstdnPopup' (hlexists('NormalFloat') ? 'NormalFloat' : 'Pmenu')
   execute 'highlight default link MstdnPopupBorder' (hlexists('FloatBorder') ? 'FloatBorder' : 'Pmenu')
+  execute 'highlight default link MstdnPopupTitle' (hlexists('FloatTitle') ? 'FloatTitle' : 'Title')
 endfunction
 call s:highlight()
 

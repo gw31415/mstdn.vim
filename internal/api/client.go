@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -73,7 +76,7 @@ func (c *Client) Do(ctx context.Context, acc Account, method, u string, body io.
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return Response{}, err
+		return Response{}, netError(req.URL.Host, err)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
@@ -88,10 +91,55 @@ func errorOf(res Response) error {
 	var e struct {
 		Error string `json:"error"`
 	}
-	if json.Unmarshal(res.Body, &e) == nil && e.Error != "" {
-		return fmt.Errorf("%d: %s", res.Code, e.Error)
+	what := ""
+	switch {
+	case res.Code == http.StatusUnauthorized:
+		what = "the token was refused (log in again with mstdn#user#login())"
+	case res.Code == http.StatusForbidden:
+		what = "not allowed"
+	case res.Code == http.StatusNotFound:
+		what = "not found (deleted?)"
+	case res.Code == http.StatusUnprocessableEntity:
+		what = "refused"
+	case res.Code == http.StatusTooManyRequests:
+		what = "too many requests: wait a few minutes"
+	case res.Code >= 500:
+		what = "the server failed"
 	}
-	return fmt.Errorf("%d: %.200s", res.Code, bytes.TrimSpace(res.Body))
+	detail := ""
+	if json.Unmarshal(res.Body, &e) == nil && e.Error != "" {
+		detail = e.Error
+	} else if !bytes.HasPrefix(bytes.TrimSpace(res.Body), []byte("<")) {
+		// (Not the HTML of an error page.)
+		detail = fmt.Sprintf("%.120s", bytes.TrimSpace(res.Body))
+	}
+	switch {
+	case what != "" && detail != "":
+		return fmt.Errorf("%s (%d: %s)", what, res.Code, detail)
+	case what != "":
+		return fmt.Errorf("%s (%d)", what, res.Code)
+	case detail != "":
+		return fmt.Errorf("%d: %s", res.Code, detail)
+	}
+	return fmt.Errorf("the server answered %d", res.Code)
+}
+
+// netError is err of a request that got no answer, as a person reads it.
+func netError(server string, err error) error {
+	var dns *net.DNSError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return err
+	case errors.As(err, &dns):
+		return fmt.Errorf("cannot find the server %s (%s)", server, dns.Err)
+	case errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err):
+		return fmt.Errorf("%s did not answer in time", server)
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("cannot reach %s (%v)", server, err)
 }
 
 // REST calls endpoint (a path, with its query) of the REST API with body

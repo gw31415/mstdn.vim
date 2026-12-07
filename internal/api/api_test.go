@@ -112,3 +112,10 @@ func TestImageURL(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 }
+
+func TestLinks(t *testing.T) {
+	got := Links(`<p><a href="https://m.example/@bob" class="u-url mention">@bob</a> <a href="https://m.example/tags/vim" class="mention hashtag">#vim</a> <a href="https://a.example/very/long"><span class="invisible">https://</span><span class="ellipsis">a.example/very/lo</span></a> <a href="https://a.example/very/long">again</a></p>`)
+	if len(got) != 1 || got[0] != "https://a.example/very/long" {
+		t.Errorf("%q", got)
+	}
+}

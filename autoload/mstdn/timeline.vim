@@ -57,36 +57,87 @@ function! mstdn#timeline#buffers() abort
   return goda_mstdn#request('timelines')
 endfunction
 
-" {action} ("favourite", ...) the status {st} (mstdn#timeline#status()).
-function! s:act(action, st, bufnr) abort
+" {action} ("favourite", ...) the status {st} (mstdn#timeline#status()),
+" and show {done} once it is done.
+function! s:act(action, st, bufnr, done = '') abort
   let user = mstdn#timeline#user(a:bufnr)
-  call goda_mstdn#notify('post', user, 'POST', printf('/api/v1/statuses/%s/%s', a:st.id, a:action))
+  call goda_mstdn#notify('post', user, 'POST',
+        \ printf('/api/v1/statuses/%s/%s', a:st.id, a:action), v:null, a:done)
+endfunction
+
+" "@alice: Hello, world..." of the status {st}, for the messages.
+function! s:about(st) abort
+  let text = substitute(get(a:st, 'content', ''), '<[^>]*>', ' ', 'g')
+  let text = substitute(text, '&amp;', '\&', 'g')->substitute('&lt;', '<', 'g')
+        \ ->substitute('&gt;', '>', 'g')->substitute('&quot;', '"', 'g')
+        \ ->substitute('&#39;', "'", 'g')->substitute('\s\+', ' ', 'g')->trim()
+  if !empty(get(a:st, 'spoilerText', ''))
+    let text = 'CW: ' .. a:st.spoilerText
+  endif
+  if strdisplaywidth(text) > 40
+    while strdisplaywidth(text) > 39
+      let text = strcharpart(text, 0, strcharlen(text) - 1)
+    endwhile
+    let text ..= '…'
+  endif
+  return '@' .. get(get(a:st, 'account', {}), 'acct', '?') .. ': ' .. text
 endfunction
 
 function! mstdn#timeline#favourite(lnum = line('.'), bufnr = bufnr()) abort
-  call s:act('favourite', mstdn#timeline#status(a:lnum, a:bufnr), a:bufnr)
+  let st = mstdn#timeline#status(a:lnum, a:bufnr)
+  call s:act('favourite', st, a:bufnr, '★ Favourited ' .. s:about(st))
 endfunction
 
 function! mstdn#timeline#unfavourite(lnum = line('.'), bufnr = bufnr()) abort
-  call s:act('unfavourite', mstdn#timeline#status(a:lnum, a:bufnr), a:bufnr)
+  let st = mstdn#timeline#status(a:lnum, a:bufnr)
+  call s:act('unfavourite', st, a:bufnr, 'Unfavourited ' .. s:about(st))
 endfunction
 
-" {key} of the status of the line: favourite it or not, ...
-function! s:toggle(key, on, off, lnum, bufnr) abort
+" {key} of the status of the line: favourite it or not, ...  {words} are
+" those of the messages: [[on, done], [off, done]].  With {confirm} it asks first.
+function! s:toggle(key, on, off, words, lnum, bufnr, confirm = 0) abort
   let st = mstdn#timeline#status(a:lnum, a:bufnr)
-  call s:act(get(st, a:key, v:false) is v:true ? a:off : a:on, st, a:bufnr)
+  let undo = get(st, a:key, v:false) is v:true
+  let [word, done] = a:words[undo ? 1 : 0]
+  if a:confirm && confirm(word .. ' ' .. s:about(st) .. '?', "&Yes\n&No", 2) != 1
+    echo ''
+    return
+  endif
+  call s:act(undo ? a:off : a:on, st, a:bufnr, done .. ' ' .. s:about(st))
 endfunction
 
 function! mstdn#timeline#toggle_favourite(lnum = line('.'), bufnr = bufnr()) abort
-  call s:toggle('favourited', 'favourite', 'unfavourite', a:lnum, a:bufnr)
+  call s:toggle('favourited', 'favourite', 'unfavourite', [['Favourite', '★ Favourited'], ['Unfavourite', 'Unfavourited']], a:lnum, a:bufnr)
 endfunction
 
+" Boost the status of the line, or not: after asking (but with
+" g:mstdn#confirm_boost 0), since the followers see it.
 function! mstdn#timeline#toggle_boost(lnum = line('.'), bufnr = bufnr()) abort
-  call s:toggle('reblogged', 'reblog', 'unreblog', a:lnum, a:bufnr)
+  call s:toggle('reblogged', 'reblog', 'unreblog', [['Boost', '↻ Boosted'], ['Unboost', 'Unboosted']], a:lnum, a:bufnr,
+        \ get(g:, 'mstdn#confirm_boost', 1))
 endfunction
 
 function! mstdn#timeline#toggle_bookmark(lnum = line('.'), bufnr = bufnr()) abort
-  call s:toggle('bookmarked', 'bookmark', 'unbookmark', a:lnum, a:bufnr)
+  call s:toggle('bookmarked', 'bookmark', 'unbookmark', [['Bookmark', 'Bookmarked'], ['Unbookmark', 'Unbookmarked']], a:lnum, a:bufnr)
+endfunction
+
+" Write a reply to the status of the line (mstdn#compose#open()).
+function! mstdn#timeline#reply(lnum = line('.'), bufnr = bufnr()) abort
+  let st = mstdn#timeline#status(a:lnum, a:bufnr)
+  let user = mstdn#timeline#user(a:bufnr)
+  let me = split(user, '@')[0]
+  let accts = [st.account.acct] + map(copy(get(st, 'mentions', [])), 'v:val.acct')
+  let accts = filter(uniq(accts), 'v:val !=# me && v:val !=# user')
+  call mstdn#compose#open(user, #{
+        \ status: join(map(accts, '"@" .. v:val'), ' ') .. (empty(accts) ? '' : ' '),
+        \ in_reply_to_id: st.id, visibility: get(st, 'visibility', 'public'),
+        \ spoiler_text: get(st, 'spoilerText', ''),
+        \ }, 'Reply to ' .. s:about(st))
+endfunction
+
+" Write a new status of the timeline (mstdn#compose#open()).
+function! mstdn#timeline#compose(bufnr = bufnr()) abort
+  call mstdn#compose#open(mstdn#timeline#user(a:bufnr), mstdn#timeline#status_defaults(a:bufnr))
 endfunction
 
 " The URL of the status of the line.
@@ -97,7 +148,12 @@ endfunction
 
 " Open the status of the line in the browser.
 function! mstdn#timeline#browse(lnum = line('.'), bufnr = bufnr()) abort
-  let url = mstdn#timeline#url(a:lnum, a:bufnr)
+  call mstdn#timeline#open_url(mstdn#timeline#url(a:lnum, a:bufnr))
+endfunction
+
+" Open {url} in the browser.
+function! mstdn#timeline#open_url(url) abort
+  let url = a:url
   if has('nvim')
     call v:lua.vim.ui.open(url)
   elseif exists('*dist#vim9#Open')
@@ -120,7 +176,7 @@ endfunction
 " status (a LOAD MORE, an empty timeline) or on an error, a message of one
 " line instead of an exception.
 function! mstdn#timeline#map(name, ...) abort
-  if a:name !=# 'enter' && a:name !=# 'load_more'
+  if index(['enter', 'compose'], a:name) < 0
         \ && get(b:, 'mstdn_ids', [])->get(line('.') - 1, 'loadmore-') =~# '^loadmore-'
     call mstdn#internal#msg('not a status', 'WARN')
     return
@@ -128,7 +184,7 @@ function! mstdn#timeline#map(name, ...) abort
   try
     call call('mstdn#timeline#' .. a:name, a:000)
   catch
-    call mstdn#internal#msg(substitute(v:exception, '^\%(Vim\%((\a\+)\)\=:\)\=\%(goda: \)\=', '', ''), 'ERROR')
+    call mstdn#internal#msg(substitute(v:exception, '^\%(Vim\%((\a\+)\)\=:\)\=\%(goda: \)\=\%(mstdn.vim: \)\=', '', ''), 'ERROR')
   endtry
 endfunction
 
@@ -137,6 +193,47 @@ function! mstdn#timeline#yank_url(reg = v:register) abort
   let url = mstdn#timeline#url()
   call setreg(a:reg, url)
   echo 'Yanked: ' .. url
+endfunction
+
+" The state of the timeline: "live", "connecting", "disconnected,
+" reconnecting", "not logged in: ...", for a status line.
+function! mstdn#timeline#state(bufnr = bufnr()) abort
+  return getbufvar(a:bufnr, 'mstdn_state', '')
+endfunction
+
+" The title of the window of a timeline: its URL and its state.
+function! mstdn#timeline#title() abort
+  let state = mstdn#timeline#state()
+  let mark = state ==# 'live' ? '●' : state ==# 'connecting' ? '◌' : '○'
+  return printf(' %s %s  %s   (g? keys)', mark, state, substitute(bufname(), '^mstdn://', '', ''))
+endfunction
+
+" g?: the keys.
+function! mstdn#timeline#help() abort
+  let keys = [
+        \ ['<CR>', 'the status in full (a popup) / LOAD MORE'],
+        \ ['K', 'the popup'],
+        \ [']i [i', 'the next / previous image (the popup)'],
+        \ ['x', 'show what the CW or "sensitive" hides (the popup)'],
+        \ ['q <Esc>', 'close the popup'],
+        \ ['<C-d> <C-u>', 'scroll the popup'],
+        \ ['s', 'favourite (star) / not'],
+        \ ['R', 'boost (reblog) / not, after asking'],
+        \ ['r', 'reply'],
+        \ ['i', 'write a new status'],
+        \ ['gx', 'open the status in the browser (with the popup: a link in it)'],
+        \ ['yu', 'yank the URL of the status'],
+        \ [':e', 'load the timeline again'],
+        \ ]
+  echohl Title
+  echo 'mstdn.vim (:help mstdn-keys)'
+  echohl None
+  for [k, what] in keys
+    echohl Special
+    echo printf('  %-12s', k)
+    echohl None
+    echon what
+  endfor
 endfunction
 
 " <CR>: the LOAD MORE, or the popup of the status.

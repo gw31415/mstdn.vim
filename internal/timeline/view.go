@@ -34,6 +34,9 @@ func (v *View) Sync(t *Timeline) []Op {
 	lines := make([]string, len(t.Items))
 	for i, it := range t.Items {
 		ids[i], lines[i] = it.ID, it.line
+		if it.LoadMore {
+			lines[i] = loadMoreLine(it, i == len(t.Items)-1)
+		}
 	}
 	ops, ok := diff(v.ids, v.lines, ids, lines)
 	if !v.shown || !ok {

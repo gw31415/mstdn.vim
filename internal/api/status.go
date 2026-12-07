@@ -21,6 +21,7 @@ type Status struct {
 	Author      Author
 	Content     string // HTML
 	SpoilerText string
+	Sensitive   bool // the media are to be hidden
 	Media       []Media
 	Tags        []string
 	// Counts.
@@ -190,6 +191,7 @@ func ParseStatus(v any) (*Status, error) {
 	s.Favourited, _ = m["favourited"].(bool)
 	s.Reblogged, _ = m["reblogged"].(bool)
 	s.Bookmarked, _ = m["bookmarked"].(bool)
+	s.Sensitive, _ = m["sensitive"].(bool)
 	if r, ok := m["reblog"].(map[string]any); ok {
 		rs, err := ParseStatus(r)
 		if err != nil {

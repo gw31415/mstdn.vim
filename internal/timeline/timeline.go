@@ -15,6 +15,7 @@ import (
 // those around it were not fetched (the connection was lost).
 type Item struct {
 	LoadMore  bool
+	Loading   bool // a LOAD MORE being fetched
 	ID        string
 	CreatedAt time.Time
 	Status    *api.Status // nil for a LOAD MORE
@@ -28,7 +29,7 @@ func statusItem(s *api.Status) Item {
 }
 
 func loadMoreItem(createdAt time.Time) Item {
-	return Item{LoadMore: true, ID: newID(), CreatedAt: createdAt, line: LoadMoreLine}
+	return Item{LoadMore: true, ID: newID(), CreatedAt: createdAt}
 }
 
 // MaxItems is how many items a timeline keeps: the oldest go, behind a LOAD
@@ -123,11 +124,20 @@ func (t *Timeline) Add(statuses []*api.Status) {
 	}
 }
 
+// SetLoading says whether the LOAD MORE id is being fetched.
+func (t *Timeline) SetLoading(id string, loading bool) {
+	if i := t.Index(id); i >= 0 && t.Items[i].LoadMore {
+		t.Items[i].Loading = loading
+	}
+}
+
 // Rerender makes the lines again (the day changed: the times are shown
 // otherwise).
 func (t *Timeline) Rerender() {
 	for i := range t.Items {
-		t.Items[i].line = Line(t.Items[i])
+		if !t.Items[i].LoadMore {
+			t.Items[i].line = Line(t.Items[i])
+		}
 	}
 }
 

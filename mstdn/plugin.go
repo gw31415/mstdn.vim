@@ -176,6 +176,19 @@ func (p *Plugin) notify(fn string, args ...any) {
 	}
 }
 
+// setState shows the state of the timeline bufnr: "live", "connecting"...
+// (b:mstdn_state).
+func (p *Plugin) setState(bufnr int, state string) {
+	p.notify("mstdn#internal#state", bufnr, state)
+}
+
+func serverOf(user string) string {
+	if _, server, err := api.ParseUser(user); err == nil {
+		return server
+	}
+	return "server"
+}
+
 func (p *Plugin) msg(text string) { p.notify("mstdn#internal#msg", text, "INFO") }
 
 // secret is what must not be shown: a token in a URL.
@@ -229,6 +242,8 @@ func (p *Plugin) login(ctx context.Context, params []any) (any, error) {
 			p.hub.SetAccount(acc)
 		}
 		p.msg(fmt.Sprintf("Logged in as %s. Open mstdn://%s/home", acc, acc))
+		// The timelines opened before (empty) are opened again.
+		p.notify("mstdn#internal#logged_in", acc.String())
 		return nil
 	})
 	return nil, nil
@@ -294,10 +309,21 @@ func (p *Plugin) request(ctx context.Context, params []any) (any, error) {
 
 // post(user, method, endpoint [, body]) is request() in the background:
 // what Vim script notifies does not wait for the server.
+// A 5th parameter is a message to show once it is done.
 func (p *Plugin) post(ctx context.Context, params []any) (any, error) {
+	done := ""
+	if len(params) > 4 {
+		done, _ = params[4].(string)
+		params = params[:4]
+	}
 	p.background(func() error {
-		_, err := p.request(p.ctx, params)
-		return err
+		if _, err := p.request(p.ctx, params); err != nil {
+			return err
+		}
+		if done != "" {
+			p.msg(done)
+		}
+		return nil
 	})
 	return nil, nil
 }
@@ -467,12 +493,18 @@ func (p *Plugin) open(ctx context.Context, params []any) (any, error) {
 	}
 	acc, err := p.store.Get(uri.User)
 	if err != nil {
-		return nil, fmt.Errorf("%w (mstdn#user#login() first)", err)
+		p.setState(bufnr, "not logged in: :call mstdn#user#login('"+serverOf(uri.User)+"')")
+		return nil, fmt.Errorf("%w (log in with :call mstdn#user#login('%s'))", err, serverOf(uri.User))
 	}
 	b := &buffer{bufnr: bufnr, acc: acc, src: uri.Source, loading: map[string]bool{}}
 	p.mu.Lock()
 	p.buffers[bufnr] = b
 	p.mu.Unlock()
+	if p.hub.State(acc.String()) == stream.Open {
+		p.setState(bufnr, "live")
+	} else {
+		p.setState(bufnr, "connecting")
+	}
 	p.hub.Subscribe(acc, uri.Source.Stream)
 	p.refresh(b)
 	return nil, nil
@@ -582,9 +614,15 @@ func (p *Plugin) fill(b *buffer, lm string) error {
 	if err != nil || loading {
 		return err // (a press while it loads does nothing)
 	}
+	b.mu.Lock()
+	b.tl.SetLoading(lm, true)
+	p.sync(b)
+	b.mu.Unlock()
 	defer func() {
 		b.mu.Lock()
 		delete(b.loading, lm)
+		b.tl.SetLoading(lm, false)
+		p.sync(b)
 		b.mu.Unlock()
 	}()
 	maxID := ""
@@ -599,7 +637,8 @@ func (p *Plugin) fill(b *buffer, lm string) error {
 	defer b.mu.Unlock()
 	b.tl.Add(statuses)
 	reached := older != nil && slices.ContainsFunc(statuses, func(s *api.Status) bool { return s.ID == older.ID })
-	if reached || (newer != nil && len(statuses) == 0) {
+	// (No statuses: none newer than newer, or the timeline is empty.)
+	if reached || len(statuses) == 0 {
 		b.tl.Delete(lm)
 	}
 	p.sync(b)
@@ -707,6 +746,9 @@ func (p *Plugin) Event(user string, ev stream.Event) {
 
 // Opened fetches what the timelines missed while the connection was lost.
 func (p *Plugin) Opened(user string, reconnected bool) {
+	for _, b := range p.buffersOf(user) {
+		p.setState(b.bufnr, "live")
+	}
 	if !reconnected {
 		return // (open() fetched the latest)
 	}
@@ -718,8 +760,12 @@ func (p *Plugin) Opened(user string, reconnected bool) {
 
 // Lost says the connection was lost.
 func (p *Plugin) Lost(user string, err error) {
-	if len(p.buffersOf(user)) == 0 {
+	bs := p.buffersOf(user)
+	if len(bs) == 0 {
 		return
+	}
+	for _, b := range bs {
+		p.setState(b.bufnr, "disconnected, reconnecting")
 	}
 	p.msgError(fmt.Errorf("%s: disconnected, reconnecting (%v)", user, err))
 }

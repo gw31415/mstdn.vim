@@ -75,7 +75,7 @@ func TestBoost(t *testing.T) {
 	if !tl.Update(fav) || !tl.Items[0].Status.Target().Favourited || Marks(tl.Items[0]) != "fav" {
 		t.Fatal("the boost was not updated")
 	}
-	if l := Line(tl.Items[0]); !strings.Contains(l, "@alice") || !strings.Contains(l, "↻ orig") || !strings.HasSuffix(l, "(↻ @bob)") {
+	if l := Line(tl.Items[0]); !strings.Contains(l, "@alice") || !strings.HasSuffix(l, "↻@bob orig") {
 		t.Errorf("%q", l)
 	}
 	tl.Delete("1")
@@ -92,13 +92,13 @@ func TestLine(t *testing.T) {
 	s.Media = []api.Media{{Type: "image"}, {Type: "image"}}
 	s.CreatedAt = time.Date(2026, 1, 1, 9, 5, 0, 0, time.Local)
 	got := Line(Item{ID: s.ID, Status: s})
-	want := "09:05 @alice          ↳ Hello @bob world a.example/very/lo… & [2 img]"
+	want := "      09:05 @alice          ↳ [2 img] Hello @bob world a.example/very/lo… &"
 	if got != want {
 		t.Errorf("\n%q\n%q", got, want)
 	}
 	s.SpoilerText = "spoiler"
 	s.CreatedAt = time.Date(2025, 12, 31, 9, 5, 0, 0, time.Local)
-	if got := Line(Item{ID: s.ID, Status: s}); got != "12/31 @alice          ↳ CW: spoiler [2 img]" {
+	if got := Line(Item{ID: s.ID, Status: s}); got != "12/31 09:05 @alice          ↳ [2 img] CW: spoiler" {
 		t.Errorf("%q", got)
 	}
 }
@@ -160,9 +160,27 @@ func TestViewSync(t *testing.T) {
 		want := make([]string, len(tl.Items))
 		for i, it := range tl.Items {
 			want[i] = Line(it)
+			if it.LoadMore {
+				want[i] = loadMoreLine(it, i == len(tl.Items)-1)
+			}
 		}
 		if strings.Join(buf, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("round %d: ops %v\n%q\n%q", round, ops, buf, want)
 		}
+	}
+}
+
+func TestDetailHidden(t *testing.T) {
+	s := st(1, `<p>secret <a href="https://a.example/x">x</a></p>`)
+	s.SpoilerText = "spoiler"
+	s.Sensitive = true
+	s.Media = []api.Media{{Type: "image"}}
+	hidden := strings.Join(Detail(s, false), "\n")
+	if strings.Contains(hidden, "secret") || strings.Contains(hidden, "a.example") || !strings.Contains(hidden, "(sensitive: x shows it)") || !Hidden(s) {
+		t.Errorf("hidden:\n%s", hidden)
+	}
+	shown := strings.Join(Detail(s, true), "\n")
+	if !strings.Contains(shown, "secret") || !strings.Contains(shown, "→ https://a.example/x") || strings.Contains(shown, "sensitive") {
+		t.Errorf("shown:\n%s", shown)
 	}
 }

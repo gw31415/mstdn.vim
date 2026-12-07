@@ -148,6 +148,7 @@ func (s *Server) enrich(id int, st map[string]any) {
 			})
 		}
 		st["media_attachments"] = media
+		st["sensitive"] = id%10 == 8
 	}
 	if id%7 == 5 {
 		orig := map[string]any{}
