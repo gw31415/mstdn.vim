@@ -100,13 +100,16 @@ function! mstdn#preview#open(lnum = line('.'), reveal = 0) abort
         \ thumbs: 0, tlnum: 0, timage: 0, tkitty: 0, timg: 0}
   let lines = detail.lines
   if detail.images && s:p.backend !=# 'none'
-    " The thumbnails, side by side on blank lines at the end.
+    " The thumbnails, side by side on blank lines under the author and the
+    " time (shown even when the text does not fit).
     let s:p.thumbs = s:option('thumbnail_rows', 5)
-    let s:p.tlnum = len(lines) + 2
-    let lines += [''] + repeat([''], s:p.thumbs)
+    let head = index(lines, '')
+    let head = head < 0 ? len(lines) : head
+    let s:p.tlnum = head + 2
+    let lines = lines[: head - 1] + [''] + repeat([''], s:p.thumbs) + lines[head :]
   endif
   let s:p.lines = lines
-  let s:p.row = win_screenpos(0)[0] + winline() - 1
+  let s:p.row = s:cursor_row()
   let s:p.text = s:open_text(lines, s:p.thumbs + 1, s:hints())
   augroup mstdn-preview
     autocmd!
@@ -117,6 +120,16 @@ function! mstdn#preview#open(lnum = line('.'), reveal = 0) abort
   if s:p.thumbs > 0
     call s:show_thumbs()
   endif
+endfunction
+
+" The screen line of the cursor (below the window bar).
+function! s:cursor_row() abort
+  let row = screenpos(0, line('.'), col('.')).row
+  if row == 0
+    let row = win_screenpos(0)[0] + winline() - 1
+          \ + (exists('&winbar') && !empty(&l:winbar ?? &winbar) ? 1 : 0)
+  endif
+  return row
 endfunction
 
 " The keys of the popup, on its border.
@@ -337,7 +350,7 @@ function! s:open_text(lines, extra, title) abort
   endfor
   let height = min([height, maxheight])
   let [wrow, wcol] = win_screenpos(0)
-  let row = wrow + winline() - 1
+  let row = s:cursor_row()
   let col = wcol + getwininfo(win_getid())[0].textoff
   " (Not over the status line and the command line.)
   let below = &lines - &cmdheight - (&laststatus > 0 ? 1 : 0) - row
