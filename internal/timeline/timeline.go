@@ -202,3 +202,32 @@ func (t *Timeline) Around(id string) (newer, older *api.Status, err error) {
 	}
 	return newer, older, nil
 }
+
+// AddOlder puts a LOAD MORE at the bottom, unless there is one: the
+// statuses older than those shown can be fetched.
+func (t *Timeline) AddOlder() {
+	if len(t.Items) == 0 || t.Items[len(t.Items)-1].LoadMore {
+		return
+	}
+	last := t.Items[len(t.Items)-1]
+	t.Items = append(t.Items, loadMoreItem(last.CreatedAt.Add(-time.Nanosecond)))
+}
+
+// Latest returns the latest statuses up to n, until the first LOAD MORE
+// below them: those shown without a gap.
+func (t *Timeline) Latest(n int) []*api.Status {
+	var ss []*api.Status
+	for i, it := range t.Items {
+		if it.LoadMore {
+			if i == 0 {
+				continue
+			}
+			break
+		}
+		if len(ss) == n {
+			break
+		}
+		ss = append(ss, it.Status)
+	}
+	return ss
+}

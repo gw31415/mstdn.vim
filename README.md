@@ -90,6 +90,9 @@ by `@shougo`), `↳` (a reply), the media and "(edited)", before the text
 only `CW: ...`. The sign column shows your favourites (`★`) and boosts
 (`↻`). The window bar (Neovim) or the status line (Vim) shows the timeline
 and its state: `● live`, `◌ connecting`, `○ disconnected, reconnecting`.
+While statuses are loaded it shows how much came
+(`⟳ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB`), and so do the popup for
+its media.
 
 ### Keys
 
@@ -148,6 +151,15 @@ To attach an image:
 let id = mstdn#request#upload_attachment('alice@mstdn.jp', 'clipboard')
 call mstdn#request#post('alice@mstdn.jp', #{status: 'look', media_ids: [id]})
 ```
+
+### Cache
+
+A timeline opened again shows its last statuses at once, before the
+server answers, and the media downloaded are not downloaded again: they are
+kept in `~/.cache/mstdn.vim/cache` (`$XDG_CACHE_HOME`), readable only by
+you, the media up to 256 MB (the least recently used go first).
+`:call mstdn#cache#clear()` removes them; `mstdn#cache#size()` says how
+much there is.
 
 ## Options
 

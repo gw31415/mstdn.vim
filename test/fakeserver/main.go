@@ -17,8 +17,10 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:3000", "address")
 	n := flag.Int("n", 60, "statuses at first")
 	every := flag.Duration("every", 0, "post a status every (0: never)")
+	slow := flag.Duration("slow", 0, "how long the timelines and the media take to send")
 	flag.Parse()
 	s := fakemastodon.NewRich(*n, *addr)
+	s.Slow = *slow
 	fmt.Println(s.Addr())
 	for i := 0; ; i++ {
 		if *every == 0 {

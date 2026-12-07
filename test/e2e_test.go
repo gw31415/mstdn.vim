@@ -53,6 +53,7 @@ func TestE2E(t *testing.T) {
 			run(t, path, editor == "nvim", []string{
 				"MSTDN_TEST_GODA=" + godaDir, "MSTDN_TEST_ROOT=" + root, "MSTDN_TEST_BIN=" + bin,
 				"MSTDN_VIM_STORE=" + store, "MSTDN_TEST_SERVER=" + srv.Addr(),
+				"MSTDN_VIM_CACHE=" + t.TempDir(),
 			})
 		})
 	}

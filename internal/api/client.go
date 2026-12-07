@@ -79,8 +79,41 @@ func (c *Client) Do(ctx context.Context, acc Account, method, u string, body io.
 		return Response{}, netError(req.URL.Host, err)
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	var r io.Reader = io.LimitReader(res.Body, 64<<20)
+	if fn, ok := ctx.Value(progressKey{}).(Progress); ok {
+		fn(0, res.ContentLength)
+		r = &progressReader{r: r, fn: fn, total: res.ContentLength}
+	}
+	data, err := io.ReadAll(r)
 	return Response{res.StatusCode, data}, err
+}
+
+// Progress is told how many bytes of an answer came (done), of how many
+// (total: -1 when the server does not say).
+type Progress func(done, total int64)
+
+type progressKey struct{}
+
+// WithProgress makes the requests of ctx tell fn how much of their answers
+// came, as it comes.
+func WithProgress(ctx context.Context, fn Progress) context.Context {
+	return context.WithValue(ctx, progressKey{}, fn)
+}
+
+type progressReader struct {
+	r     io.Reader
+	fn    Progress
+	done  int64
+	total int64
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.done += int64(n)
+	if n > 0 {
+		p.fn(p.done, p.total)
+	}
+	return n, err
 }
 
 // errorOf is the error of an answer that is not 2xx.

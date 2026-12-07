@@ -15,6 +15,7 @@ CONTENTS						*mstdn-contents*
 7. OPTIONS .......................... |mstdn-options|
 8. FUNCTIONS ........................ |mstdn-functions|
 9. HIGHLIGHTS ....................... |mstdn-highlights|
+10. CACHE ........................... |mstdn-cache|
 
 ==============================================================================
 1. INTRODUCTION					*mstdn-introduction* *mstdn.vim*
@@ -89,9 +90,20 @@ where statuses may be missing: after the connection came back, the
 statuses of while it was lost are loaded up to it. A LOAD MORE being
 loaded shows "loading…".
 
+A timeline opened again shows at once the statuses it showed last (kept in
+the cache, |mstdn-cache|), with "loading…" above them while the latest
+come; they replace those of the cache, and the LOAD MORE goes when they
+reach them.
+
 The window bar (Neovim) or the status line (Vim, when the window has none
 of its own) shows the timeline and its state (|mstdn#timeline#state()|):
 "live", "connecting", "disconnected, reconnecting" or "not logged in".
+While statuses are loaded, it shows how much came: >
+
+	● live  gw31415@mstdn.jp/home   ⟳ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB
+<
+(only the bytes, `⟳ loading 2 KB`, when the server does not say how many
+come).
 |g:mstdn#title| 0 leaves them alone.
 
 The connection is checked every 30 seconds, and connected again when it is
@@ -122,6 +134,11 @@ line of the cursor), as large as the area lets it (at most 3 times its
 size), its shape kept; the other images of the status go in the same
 area. The preview is downloaded when it has the pixels
 shown, else the original.
+
+While the media are downloaded, the place of the thumbnails shows a bar of
+how much came, and the border of the popup that of the image selected
+(`⟳ 1/3 ▰▰▱▱▱▱▱▱▱▱ 25% 1 KB/4 KB`). The media downloaded are kept in
+the cache (|mstdn-cache|): they are not downloaded again.
 
 The images of the status are shown in the way |g:mstdn#image_backend|
 chooses:
@@ -364,6 +381,13 @@ mstdn#preview#is_open()				*mstdn#preview#is_open()*
 mstdn#preview#backend()				*mstdn#preview#backend()*
 	The image backend used: "vim", "nvim", "kitty" or "none".
 
+mstdn#cache#clear()					*mstdn#cache#clear()*
+	Remove the statuses and the media kept in the cache. |mstdn-cache|
+
+mstdn#cache#size()					*mstdn#cache#size()*
+	#{dir, media, timelines}: the directory of the cache, the bytes of
+	the media kept, and how many timelines have their statuses kept.
+
 ==============================================================================
 9. HIGHLIGHTS						*mstdn-highlights*
 
@@ -377,6 +401,22 @@ They are links to the groups of the colorscheme: they follow it, light or
 dark. The lines of a timeline: MstdnTime, MstdnAuthor, MstdnBoostedBy,
 MstdnReply, MstdnMedia, MstdnEdited, MstdnCW, MstdnMention, MstdnHashtag,
 MstdnURL, MstdnLoadMore and MstdnPlaceholder (syntax/mstdn.vim).
+
+==============================================================================
+10. CACHE						*mstdn-cache*
+
+mstdn.vim keeps on disk, in $XDG_CACHE_HOME/mstdn.vim/cache
+(~/.cache/mstdn.vim/cache), readable only by you:
+
+- the 40 latest statuses of each timeline (up to the first LOAD MORE),
+  shown when it is opened again before the server answers; kept a few
+  seconds after they change, and when the timeline or Vim closes,
+- the media downloaded (the thumbnails and the images), up to 256 MB: the
+  least recently used go first.
+
+The statuses of a home timeline are not public: remove them with
+|mstdn#cache#clear()| (or by removing the directory) when another person
+could read your files. They are not removed when you log out.
 
 ==============================================================================
 vim:tw=78:ts=8:noet:ft=help:norl:

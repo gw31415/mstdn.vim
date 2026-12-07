@@ -150,3 +150,38 @@ function! s:apply(bufnr, ops, signs) abort
     redraw
   endif
 endfunction
+
+" How much of what is fetched came: "120 KB", "1.5 MB".
+function! mstdn#internal#size(bytes) abort
+  if a:bytes < 1024
+    return a:bytes .. ' B'
+  elseif a:bytes < 1024 * 1024
+    return (a:bytes + 512) / 1024 .. ' KB'
+  endif
+  return printf('%.1f MB', a:bytes / 1048576.0)
+endfunction
+
+" The bar of what is fetched: {done} of {total} bytes ({total} < 0: not
+" known), {width} cells of the bar.
+function! mstdn#internal#bar(done, total, width = 10) abort
+  if a:total <= 0
+    return mstdn#internal#size(a:done)
+  endif
+  let pct = min([100, a:done * 100 / a:total])
+  let n = a:width * pct / 100
+  return printf('%s%s %d%% %s/%s', repeat('▰', n), repeat('▱', a:width - n), pct,
+        \ mstdn#internal#size(a:done), mstdn#internal#size(a:total))
+endfunction
+
+" The timeline {bufnr} is fetching {label} ("latest", "older"): {done} of
+" {total} bytes came; {done} < 0: it is over.
+function! mstdn#internal#progress(bufnr, label, done, total) abort
+  if !bufloaded(a:bufnr)
+    return
+  endif
+  call setbufvar(a:bufnr, 'mstdn_progress',
+        \ a:done < 0 ? {} : #{label: a:label, done: a:done, total: a:total})
+  if !empty(win_findbuf(a:bufnr)) && mode() !~# '^c'
+    redrawstatus!
+  endif
+endfunction

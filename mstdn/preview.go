@@ -81,8 +81,11 @@ func (p *Plugin) image(ctx context.Context, params []any) (any, error) {
 	}
 	m := t.Media[n-1]
 	p.background(func() error {
+		// (mstdn#preview#_progress(token, done, total) as it comes.)
+		meter := p.meter("mstdn#preview#_progress", token)
+		defer meter.done()
 		show := func(url string) error {
-			res, err := p.prepare(m, url, req)
+			res, err := p.prepare(m, url, req, meter.part(0))
 			if err != nil {
 				return err
 			}
@@ -120,6 +123,8 @@ func (p *Plugin) thumbnails(ctx context.Context, params []any) (any, error) {
 		return nil, fmt.Errorf("no media")
 	}
 	p.background(func() error {
+		meter := p.meter("mstdn#preview#_progress", token)
+		defer meter.done()
 		imgs := make([]image.Image, len(media))
 		var wg sync.WaitGroup
 		for i, m := range media {
@@ -133,7 +138,7 @@ func (p *Plugin) thumbnails(ctx context.Context, params []any) (any, error) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if data, err := p.download(url); err == nil {
+				if data, err := p.download(url, meter.part(i)); err == nil {
 					imgs[i] = imageview.Decode(data)
 				}
 			}()
@@ -156,16 +161,28 @@ func (p *Plugin) thumbnails(ctx context.Context, params []any) (any, error) {
 	return nil, nil
 }
 
-// download returns the data of url, downloaded once.
-func (p *Plugin) download(url string) ([]byte, error) {
+// download returns the data of url: kept in memory, else on disk (the
+// cache), else downloaded (and kept), telling progress how it comes.
+func (p *Plugin) download(url string, progress api.Progress) ([]byte, error) {
 	if data, ok := p.images.Get(url); ok {
 		return data, nil
 	}
-	data, err := p.client.Download(p.ctx, url)
+	if data, ok := p.cache.Media(url); ok {
+		p.images.Put(url, data)
+		return data, nil
+	}
+	ctx := p.ctx
+	if progress != nil {
+		ctx = api.WithProgress(ctx, progress)
+	}
+	data, err := p.client.Download(ctx, url)
 	if err != nil {
 		return nil, err
 	}
 	p.images.Put(url, data)
+	if err := p.cache.PutMedia(url, data); err != nil {
+		fmt.Fprintf(os.Stderr, "mstdn: cache: %v\n", err)
+	}
 	return data, nil
 }
 
@@ -196,11 +213,11 @@ func (p *Plugin) imageURL(m api.Media, req imageview.Request) string {
 
 // prepare downloads url, an image of the media m, and prepares it as req
 // asks, laid out as the original of m.
-func (p *Plugin) prepare(m api.Media, url string, req imageview.Request) (imageview.Result, error) {
+func (p *Plugin) prepare(m api.Media, url string, req imageview.Request, progress api.Progress) (imageview.Result, error) {
 	if url == "" {
 		return imageview.Result{}, fmt.Errorf("the media has no image")
 	}
-	data, err := p.download(url)
+	data, err := p.download(url, progress)
 	if err != nil {
 		return imageview.Result{}, err
 	}

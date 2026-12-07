@@ -13,6 +13,7 @@ package mstdn
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -21,10 +22,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Shougo/goda.vim/sdk"
 
 	"github.com/gw31415/mstdn.vim/internal/api"
+	"github.com/gw31415/mstdn.vim/internal/cache"
 	"github.com/gw31415/mstdn.vim/internal/imageview"
 	"github.com/gw31415/mstdn.vim/internal/stream"
 	"github.com/gw31415/mstdn.vim/internal/timeline"
@@ -39,8 +42,9 @@ type Plugin struct {
 	store  *api.Store
 	client *api.Client
 	hub    *stream.Hub
-	images imageview.Cache
-	tmp    string // the directory of the images prepared
+	images imageview.Cache // the last images, in memory
+	cache  *cache.Cache    // the media and the statuses, on disk
+	tmp    string          // the directory of the images prepared
 
 	ctx    context.Context // ended by Close
 	cancel context.CancelFunc
@@ -62,6 +66,8 @@ type buffer struct {
 	signs   string          // the signs sent last
 	loading map[string]bool // the LOAD MOREs being fetched
 	closed  bool            // the buffer was closed (or opened again)
+	name    string          // of the timeline in the cache: user@server/path
+	saving  *time.Timer     // the statuses are kept in the cache soon
 }
 
 // Options are those of New.
@@ -70,6 +76,9 @@ type Options struct {
 	StorePath string
 	// Client talks to the servers (api.NewClient()).
 	Client *api.Client
+	// CacheDir is the directory of the cache (cache.DefaultDir()); "-":
+	// none.
+	CacheDir string
 }
 
 // New returns the plugin.
@@ -80,11 +89,18 @@ func New(o Options) *Plugin {
 	if o.Client == nil {
 		o.Client = api.NewClient()
 	}
+	switch o.CacheDir {
+	case "":
+		o.CacheDir = cache.DefaultDir()
+	case "-":
+		o.CacheDir = ""
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &Plugin{
 		store:   api.NewStore(o.StorePath),
 		client:  o.Client,
 		images:  imageview.Cache{Size: 32},
+		cache:   cache.New(o.CacheDir),
 		ctx:     ctx,
 		cancel:  cancel,
 		buffers: map[int]*buffer{},
@@ -96,11 +112,15 @@ func New(o Options) *Plugin {
 func (p *Plugin) Name() string       { return "mstdn" }
 func (p *Plugin) ScriptVersion() int { return ScriptVersion }
 
-// Close closes the connections and removes the images.
+// Close closes the connections, keeps the statuses of the timelines in the
+// cache and removes the images prepared.
 func (p *Plugin) Close(ctx context.Context) error {
 	p.cancel()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	for _, b := range p.buffers {
+		p.save(b)
+	}
 	if p.tmp != "" {
 		os.RemoveAll(p.tmp)
 	}
@@ -130,6 +150,8 @@ func (p *Plugin) Handlers() map[string]sdk.Handler {
 		"loadMore":       p.notified(p.loadMore),
 		"reconnect":      p.notified(p.reconnect),
 		"redraw":         p.notified(p.redraw),
+		"clearCache":     p.handler(p.clearCache),
+		"cacheSize":      p.handler(p.cacheSize),
 		// The popup of a status.
 		"detail":     p.handler(p.detail),
 		"image":      p.notified(p.image),
@@ -416,6 +438,9 @@ func (p *Plugin) sync(b *buffer) {
 		ops = []timeline.Op{}
 	}
 	p.notify("mstdn#internal#apply", b.bufnr, ops, signs)
+	if len(ops) > 0 {
+		p.saveSoon(b)
+	}
 }
 
 func (p *Plugin) buffersOf(user string) []*buffer {
@@ -496,10 +521,12 @@ func (p *Plugin) open(ctx context.Context, params []any) (any, error) {
 		p.setState(bufnr, "not logged in: :call mstdn#user#login('"+serverOf(uri.User)+"')")
 		return nil, fmt.Errorf("%w (log in with :call mstdn#user#login('%s'))", err, serverOf(uri.User))
 	}
-	b := &buffer{bufnr: bufnr, acc: acc, src: uri.Source, loading: map[string]bool{}}
+	b := &buffer{bufnr: bufnr, acc: acc, src: uri.Source, loading: map[string]bool{},
+		name: strings.TrimSuffix(strings.TrimPrefix(bufname, "mstdn://"), "/")}
 	p.mu.Lock()
 	p.buffers[bufnr] = b
 	p.mu.Unlock()
+	p.restore(b)
 	if p.hub.State(acc.String()) == stream.Open {
 		p.setState(bufnr, "live")
 	} else {
@@ -528,9 +555,81 @@ func (p *Plugin) closeBufnr(bufnr int) {
 	if ok {
 		b.mu.Lock()
 		b.closed = true
+		if b.saving != nil {
+			b.saving.Stop()
+		}
 		b.mu.Unlock()
+		p.save(b)
 		p.hub.Unsubscribe(b.acc, b.src.Stream)
 	}
+}
+
+// --- Cache ---
+
+// cachedStatuses is how many of the latest statuses of a timeline are kept.
+const cachedStatuses = 40
+
+// saveAfter is how long after a change the statuses are kept.
+const saveAfter = 3 * time.Second
+
+// restore shows the statuses of b kept in the cache, before the server
+// answers.
+func (p *Plugin) restore(b *buffer) {
+	raws := p.cache.Statuses(b.name)
+	var ss []*api.Status
+	for _, r := range raws {
+		if s, err := api.ParseStatusJSON(r); err == nil {
+			ss = append(ss, s)
+		}
+	}
+	if len(ss) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tl.Add(ss)
+	b.tl.AddOlder()
+	p.sync(b)
+}
+
+// save keeps the latest statuses of b in the cache.
+func (p *Plugin) save(b *buffer) {
+	b.mu.Lock()
+	ss := b.tl.Latest(cachedStatuses)
+	b.mu.Unlock()
+	if len(ss) == 0 {
+		return
+	}
+	raws := make([]json.RawMessage, 0, len(ss))
+	for _, s := range ss {
+		if data, err := json.Marshal(s.Raw); err == nil {
+			raws = append(raws, data)
+		}
+	}
+	p.cache.PutStatuses(b.name, raws)
+}
+
+// saveSoon keeps the statuses of b a little later, once they settle; the
+// caller holds b.mu.
+func (p *Plugin) saveSoon(b *buffer) {
+	if b.closed || p.cache == nil || p.cache.Dir == "" {
+		return
+	}
+	if b.saving != nil {
+		b.saving.Stop()
+	}
+	b.saving = time.AfterFunc(saveAfter, func() { p.save(b) })
+}
+
+// clearCache() removes the media and the statuses kept.
+func (p *Plugin) clearCache(ctx context.Context, params []any) (any, error) {
+	return nil, p.cache.Clear()
+}
+
+// cacheSize() returns {media: bytes, timelines: count} of the cache.
+func (p *Plugin) cacheSize(ctx context.Context, params []any) (any, error) {
+	media, timelines := p.cache.Size()
+	return map[string]any{"media": media, "timelines": timelines, "dir": p.cache.Dir}, nil
 }
 
 func (p *Plugin) timelines(ctx context.Context, params []any) (any, error) {
@@ -629,7 +728,13 @@ func (p *Plugin) fill(b *buffer, lm string) error {
 	if newer != nil {
 		maxID = newer.ID
 	}
-	statuses, err := p.client.Timeline(p.ctx, b.acc, b.src, maxID)
+	label := "latest"
+	if newer != nil {
+		label = "older"
+	}
+	meter := p.meter("mstdn#internal#progress", b.bufnr, label)
+	defer meter.done()
+	statuses, err := p.client.Timeline(api.WithProgress(p.ctx, meter.part(0)), b.acc, b.src, maxID)
 	if err != nil {
 		return fmt.Errorf("%s: %w", b.acc, err)
 	}

@@ -531,6 +531,7 @@ function! mstdn#preview#_thumbs(token, res) abort
     return
   endif
   try
+    call s:thumbs_text('')
     call s:close_thumbs(s:p)
     let pos = s:thumbs_pos()
     if empty(pos)
@@ -606,6 +607,65 @@ function! mstdn#preview#show_image(n) abort
   let req = #{backend: s:p.backend, rooms: rooms,
         \ cellWidth: cell[0], cellHeight: cell[1], exact: cell[2], kittyId: s:kitty_id}
   call goda_mstdn#notify('image', s:p.bufnr, s:p.id, a:n, req, s:token)
+endfunction
+
+" How much of the media came, from the binary: {done} of {total} bytes
+" ({total} < 0: not known); {done} < 0: it is over.  That of the thumbnails
+" is on their lines, that of the image selected on the border of the popup.
+function! mstdn#preview#_progress(token, done, total) abort
+  if empty(s:p)
+    return
+  endif
+  if get(s:p, 'ttoken', -1) == a:token
+    call s:thumbs_text(a:done < 0 ? '' : '  ⟳ ' .. mstdn#internal#bar(a:done, a:total))
+  elseif get(s:p, 'token', -1) == a:token
+    call s:set_title(a:done < 0 ? s:hints()
+          \ : printf(' ⟳ %d/%d %s ', s:p.index, s:p.media, mstdn#internal#bar(a:done, a:total)))
+  endif
+endfunction
+
+" {text} on the middle line of the thumbnails (under them: it shows while
+" they come).
+function! s:thumbs_text(text) abort
+  if s:p.tlnum == 0 || s:p.text == 0
+    return
+  endif
+  let lnum = s:p.tlnum + s:p.thumbs / 2
+  " (One line: a line wrapped would move the thumbnails.)
+  let text = a:text
+  let width = s:text_width(s:p.lines)
+  while strdisplaywidth(text) > width
+    let text = substitute(text, '.$', '', '')
+  endwhile
+  let buf = winbufnr(s:p.text)
+  if buf < 0 || getbufline(buf, lnum) ==# [text]
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_set_lines(buf, lnum - 1, lnum, v:true, [text])
+  else
+    call setbufline(buf, lnum, text)
+  endif
+  if mode() !~# '^c'
+    redraw
+  endif
+endfunction
+
+" {title} on the border of the popup of the text.
+function! s:set_title(title) abort
+  if s:p.text == 0
+    return
+  endif
+  if has('nvim')
+    if nvim_win_is_valid(s:p.text)
+      call nvim_win_set_config(s:p.text, #{title: a:title, title_pos: 'right'})
+    endif
+  else
+    call popup_setoptions(s:p.text, #{title: a:title})
+  endif
+  if mode() !~# '^c'
+    redraw
+  endif
 endfunction
 
 function! mstdn#preview#_error(token, msg) abort

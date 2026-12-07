@@ -212,7 +212,14 @@ endfunction
 function! mstdn#timeline#title() abort
   let state = mstdn#timeline#state()
   let mark = state ==# 'live' ? '●' : state ==# 'connecting' ? '◌' : '○'
-  return printf(' %s %s  %s   (<F1>: keys)', mark, state, substitute(bufname(), '^mstdn://', '', ''))
+  let progress = get(b:, 'mstdn_progress', {})
+  let name = substitute(bufname(), '^mstdn://', '', '')
+  if empty(progress)
+    return printf(' %s %s  %s   (<F1>: keys)', mark, state, name)
+  endif
+  " (Short: the window bar of a narrow window cuts it.)
+  return printf(' %s %s  %s   ⟳ loading%s %s', mark, state, name,
+        \ progress.label ==# 'older' ? ' older' : '', mstdn#internal#bar(progress.done, progress.total))
 endfunction
 
 " g?: the keys.

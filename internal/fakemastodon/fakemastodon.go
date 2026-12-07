@@ -3,6 +3,7 @@
 package fakemastodon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -42,6 +43,9 @@ type Server struct {
 	streams  []*websocket.Conn
 	// Subscribed are the subscribe messages received.
 	Subscribed []map[string]any
+	// Slow is how long the timelines and the media take to send (to see
+	// what is shown while they come).
+	Slow time.Duration
 }
 
 // New starts a server with n statuses (ids 1..n, the greater the newer).
@@ -201,8 +205,27 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 			img.SetNRGBA(x, y, c)
 		}
 	}
+	var buf bytes.Buffer
+	png.Encode(&buf, img)
 	w.Header().Set("Content-Type", "image/png")
-	png.Encode(w, img)
+	s.send(w, buf.Bytes())
+}
+
+// send writes data in parts over s.Slow.
+func (s *Server) send(w http.ResponseWriter, data []byte) {
+	if s.Slow <= 0 {
+		w.Write(data)
+		return
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	const parts = 20
+	for i := range parts {
+		w.Write(data[len(data)*i/parts : len(data)*(i+1)/parts])
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		time.Sleep(s.Slow / parts)
+	}
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
@@ -311,7 +334,9 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 		list = append(list, s.statuses[id])
 	}
 	s.mu.Unlock()
-	writeJSON(w, list)
+	data, _ := json.Marshal(list)
+	w.Header().Set("Content-Type", "application/json")
+	s.send(w, data)
 }
 
 // Post adds a status, and sends it to the streams.

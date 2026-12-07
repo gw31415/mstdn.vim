@@ -123,6 +123,7 @@ func TestPlugin(t *testing.T) {
 	p := New(Options{
 		StorePath: filepath.Join(t.TempDir(), "users.json"),
 		Client:    &api.Client{HTTP: &http.Client{}, Scheme: "http"},
+		CacheDir:  t.TempDir(),
 	})
 	defer p.Close(context.Background())
 	e := newEditor()
@@ -254,6 +255,7 @@ func TestImage(t *testing.T) {
 	p := New(Options{
 		StorePath: filepath.Join(t.TempDir(), "users.json"),
 		Client:    &api.Client{HTTP: &http.Client{}, Scheme: "http"},
+		CacheDir:  t.TempDir(),
 	})
 	defer p.Close(context.Background())
 	e := newEditor()
@@ -317,5 +319,50 @@ func TestImage(t *testing.T) {
 	waitFor(t, "the preview", func() bool { return images() == 2 })
 	if g := gets(); g != "[8-1-small.png 8-1.png 8-2-small.png 8-3-small.png]" {
 		t.Fatal(g)
+	}
+}
+
+// TestCache: the statuses of a timeline are shown again from the cache,
+// before (here: without) the server; the fetch is shown as it goes.
+func TestCache(t *testing.T) {
+	srv := fakemastodon.New(30)
+	dir, store := t.TempDir(), filepath.Join(t.TempDir(), "users.json")
+	user := "alice@" + srv.Addr()
+	api.NewStore(store).Put(api.Account{Username: "alice", Server: srv.Addr(), Token: fakemastodon.Token})
+	newPlugin := func() (*Plugin, *editor, func(string, ...any) (any, error)) {
+		p := New(Options{StorePath: store, Client: &api.Client{HTTP: &http.Client{}, Scheme: "http"}, CacheDir: dir})
+		e := newEditor()
+		hs := p.Handlers()
+		return p, e, func(method string, params ...any) (any, error) {
+			return hs[method](context.Background(), e, params)
+		}
+	}
+
+	p, e, call := newPlugin()
+	call("open", int64(3), "mstdn://"+user+"/home")
+	waitFor(t, "the timeline", func() bool { return len(e.lines(3)) == 21 })
+	waitFor(t, "the end of the fetch", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		a := e.last["mstdn#internal#progress"]
+		return len(a) == 4 && a[1] == "latest" && a[2] == int64(-1)
+	})
+	call("close", int64(3))
+	p.Close(context.Background())
+	if n, _ := call("cacheSize"); n.(map[string]any)["timelines"] != 1 {
+		t.Fatal(n)
+	}
+	srv.Close()
+
+	p, e, call = newPlugin()
+	defer p.Close(context.Background())
+	call("open", int64(5), "mstdn://"+user+"/home")
+	waitFor(t, "the cached timeline", func() bool {
+		l := e.lines(5)
+		return len(l) == 22 && strings.Contains(l[1], "status 30") && l[21] == timeline.LoadMoreLine
+	})
+	call("clearCache")
+	if n, _ := call("cacheSize"); n.(map[string]any)["timelines"] != 0 {
+		t.Fatal(n)
 	}
 }

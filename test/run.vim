@@ -36,6 +36,15 @@ try
   call s:check(getline('$') =~# 'LOAD MORE', 'LOAD MORE')
   call s:check(!&modifiable, 'modifiable')
 
+  " The loading bar: gone once the statuses came; the cache.
+  call s:wait('empty(get(b:, "mstdn_progress", {}))', 'the end of the loading bar')
+  call s:check(mstdn#timeline#title() !~# '⟳', 'title: ' .. mstdn#timeline#title())
+  call mstdn#internal#progress(bufnr(), 'latest', 1536, 4096)
+  call s:check(mstdn#timeline#title() =~# '⟳ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB$', 'bar: ' .. mstdn#timeline#title())
+  call mstdn#internal#progress(bufnr(), 'latest', -1, -1)
+  call s:check(mstdn#internal#bar(300, -1) ==# '300 B', 'bar without the total')
+  call s:check(mstdn#cache#size().dir ==# $MSTDN_VIM_CACHE, 'cache dir: ' .. string(mstdn#cache#size()))
+
   " A status that comes keeps the cursor on its status.
   call cursor(5, 1)
   let s:line = getline('.')
