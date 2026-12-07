@@ -49,31 +49,47 @@ func (p *Plugin) image(ctx context.Context, params []any) (any, error) {
 	}
 	m := t.Media[n-1]
 	p.background(func() error {
-		res, err := p.prepare(m, req)
-		if err != nil {
-			p.notify("mstdn#preview#_error", token, err.Error())
+		show := func(url string) error {
+			res, err := p.prepare(m, url, req)
+			if err != nil {
+				return err
+			}
+			p.notify("mstdn#preview#_image", token, map[string]any{
+				"file": res.File, "width": int64(res.Width), "height": int64(res.Height),
+				"cols": int64(res.Cols), "rows": int64(res.Rows), "room": int64(res.Room),
+			})
 			return nil
 		}
-		p.notify("mstdn#preview#_image", token, map[string]any{
-			"file": res.File, "width": int64(res.Width), "height": int64(res.Height),
-			"cols": int64(res.Cols), "rows": int64(res.Rows), "room": int64(res.Room),
-		})
+		url := p.imageURL(m, req)
+		// The original to download: the preview first, in its place (and
+		// replaced by it), not a blank while it comes.
+		if url == m.URL && m.PreviewURL != "" && m.PreviewURL != url {
+			if _, ok := p.images.Get(url); !ok {
+				show(m.PreviewURL) // (Its error: the original may still come.)
+			}
+		}
+		if err := show(url); err != nil {
+			p.notify("mstdn#preview#_error", token, err.Error())
+		}
 		return nil
 	})
 	return nil, nil
 }
 
-// prepare lays out the media m, downloads what that takes (the preview,
-// if it has the pixels the screen shows) and prepares it.
-func (p *Plugin) prepare(m api.Media, req imageview.Request) (imageview.Result, error) {
-	var url string
+// imageURL is the URL of the image of the media m to show as req asks: the
+// preview if it has the pixels the screen shows, else the original.
+func (p *Plugin) imageURL(m api.Media, req imageview.Request) string {
 	if w, h := m.Size(); w > 0 && h > 0 {
 		l := imageview.Plan(w, h, req)
-		url = m.ImageURL(l.NeedW, l.NeedH)
-	} else {
-		// The size unknown: the image itself.
-		url = m.ImageURL(1<<30, 1<<30)
+		return m.ImageURL(l.NeedW, l.NeedH)
 	}
+	// The size unknown: the image itself.
+	return m.ImageURL(1<<30, 1<<30)
+}
+
+// prepare downloads url, an image of the media m, and prepares it as req
+// asks, laid out as the original of m.
+func (p *Plugin) prepare(m api.Media, url string, req imageview.Request) (imageview.Result, error) {
 	if url == "" {
 		return imageview.Result{}, fmt.Errorf("the media has no image")
 	}
@@ -96,5 +112,6 @@ func (p *Plugin) prepare(m api.Media, req imageview.Request) (imageview.Result, 
 	}
 	dir := p.tmp
 	p.mu.Unlock()
-	return imageview.Prepare(data, req, dir)
+	w, h := m.Size()
+	return imageview.PrepareAs(data, req, w, h, dir)
 }

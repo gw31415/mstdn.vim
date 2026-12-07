@@ -50,6 +50,11 @@ func (e *editor) Notify(ctx context.Context, fn string, args ...any) error {
 	switch fn {
 	case "mstdn#internal#msg":
 		e.calls = append(e.calls, fmt.Sprint(args...))
+	case "mstdn#preview#_image":
+		res := args[1].(map[string]any)
+		e.calls = append(e.calls, fmt.Sprintf("image %dx%d %dx%d room %d", res["width"], res["height"], res["cols"], res["rows"], res["room"]))
+	case "mstdn#preview#_error":
+		e.calls = append(e.calls, fmt.Sprint("image error: ", args[1]))
 	case "mstdn#internal#apply":
 		bufnr := args[0].(int)
 		lines, ids := e.bufs[bufnr], e.ids[bufnr]
@@ -234,5 +239,64 @@ func TestPlugin(t *testing.T) {
 	}
 	if u, _ := call("users"); len(u.([]any)) != 0 {
 		t.Fatal(u)
+	}
+}
+
+// The image of a status: its preview first, in the place of the original,
+// when the original is to be downloaded; the preview only, when it has
+// the pixels shown.
+func TestImage(t *testing.T) {
+	srv := fakemastodon.NewRich(20, "")
+	defer srv.Close()
+	p := New(Options{
+		StorePath: filepath.Join(t.TempDir(), "users.json"),
+		Client:    &api.Client{HTTP: &http.Client{}, Scheme: "http"},
+	})
+	defer p.Close(context.Background())
+	e := newEditor()
+	ctx := context.Background()
+	hs := p.Handlers()
+	call := func(method string, params ...any) (any, error) { return hs[method](ctx, e, params) }
+	call("login", srv.Addr(), fakemastodon.Token)
+	user := "alice@" + srv.Addr()
+	waitFor(t, "login", func() bool { u, _ := call("users"); return fmt.Sprint(u) == "["+user+"]" })
+	call("open", int64(1), "mstdn://"+user+"/home")
+	waitFor(t, "the timeline", func() bool { return len(e.lines(1)) == 21 })
+	gets := func() []string {
+		srv.Mu().Lock()
+		defer srv.Mu().Unlock()
+		var g []string
+		for _, r := range srv.Requests {
+			if strings.HasPrefix(r, "GET /media/") {
+				g = append(g, strings.TrimPrefix(r, "GET /media/"))
+			}
+		}
+		return g
+	}
+	images := func() int { return strings.Count(e.messages(), "image ") }
+
+	// Status 8: 800x600 (preview 400x300), in 60x20 cells of 8x16: 427x320
+	// on the screen. The preview, then the original.
+	req := map[string]any{"backend": "kitty", "rooms": []any{map[string]any{"rows": 20, "cols": 60}, map[string]any{"rows": 2, "cols": 2}},
+		"cellWidth": 8, "cellHeight": 16, "exact": true, "kittyId": 1}
+	if _, err := call("image", int64(1), "8", int64(1), req, int64(1)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the images", func() bool { return images() == 2 })
+	if g := fmt.Sprint(gets()); g != "[8-1-small.png 8-1.png]" {
+		t.Fatal(g)
+	}
+	if m := e.messages(); !strings.Contains(m, "image 400x300 54x20 room 0\nimage 426x320 54x20 room 0") {
+		t.Fatalf("%q", m)
+	}
+	// Again: the original, kept.
+	call("image", int64(1), "8", int64(1), req, int64(2))
+	waitFor(t, "the image kept", func() bool { return images() == 3 })
+	// Smaller: the preview has the pixels.
+	req["rooms"] = []any{map[string]any{"rows": 10, "cols": 30}}
+	call("image", int64(1), "8", int64(2), req, int64(3))
+	waitFor(t, "the preview", func() bool { return images() == 4 })
+	if g := fmt.Sprint(gets()); g != "[8-1-small.png 8-1.png 8-2-small.png]" {
+		t.Fatal(g)
 	}
 }

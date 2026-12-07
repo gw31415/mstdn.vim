@@ -140,6 +140,13 @@ func decode(data []byte) (image.Image, error) {
 // Prepare decodes data, scales it and writes it for r.Backend to a file of
 // dir.
 func Prepare(data []byte, r Request, dir string) (Result, error) {
+	return PrepareAs(data, r, 0, 0, dir)
+}
+
+// PrepareAs is Prepare, laid out as an image of w x h pixels (0: of the
+// data): a preview, laid out as the original it stands for, takes the
+// same cells as the original that replaces it.
+func PrepareAs(data []byte, r Request, w, h int, dir string) (Result, error) {
 	src, err := decode(data)
 	if err != nil {
 		return Result{}, err
@@ -148,13 +155,16 @@ func Prepare(data []byte, r Request, dir string) (Result, error) {
 	if b.Dx() == 0 || b.Dy() == 0 {
 		return Result{}, errors.New("empty image")
 	}
-	l := Plan(b.Dx(), b.Dy(), r)
+	if w <= 0 || h <= 0 {
+		w, h = b.Dx(), b.Dy()
+	}
+	l := Plan(w, h, r)
 	if l.Room < 0 {
 		return Result{}, errors.New("no room for the image")
 	}
 	cols, rows := l.Cols, l.Rows
 	pw, ph := l.NeedW, l.NeedH
-	if r.Backend != Vim && pw > b.Dx() {
+	if r.Backend != Vim && (pw > b.Dx() || ph > b.Dy()) {
 		// The terminal enlarges it: no more pixels than the image has.
 		pw, ph = b.Dx(), b.Dy()
 	}
