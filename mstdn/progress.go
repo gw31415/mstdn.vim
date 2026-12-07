@@ -13,9 +13,7 @@ import (
 // it is not known. What is fetched may be in parts (the media of a status
 // at once): they are added up.
 type meter struct {
-	p    *Plugin
-	fn   string
-	args []any
+	send func(done, total int64)
 
 	mu    sync.Mutex
 	parts map[int][2]int64
@@ -26,7 +24,15 @@ type meter struct {
 const meterEvery = 80 * time.Millisecond
 
 func (p *Plugin) meter(fn string, args ...any) *meter {
-	return &meter{p: p, fn: fn, args: args, parts: map[int][2]int64{}}
+	return newMeter(func(done, total int64) {
+		p.notify(fn, append(append([]any{}, args...), done, total)...)
+	})
+}
+
+// newMeter is a meter that calls send(done, total), and send(-1, -1) once
+// it is over.
+func newMeter(send func(done, total int64)) *meter {
+	return &meter{send: send, parts: map[int][2]int64{}}
 }
 
 // part is the api.Progress of the part i.
@@ -52,7 +58,7 @@ func (m *meter) part(i int) api.Progress {
 				t += pt[1]
 			}
 		}
-		m.p.notify(m.fn, append(append([]any{}, m.args...), d, t)...)
+		m.send(d, t)
 	}
 }
 
@@ -64,5 +70,5 @@ func (m *meter) done() {
 		return
 	}
 	m.over = true
-	m.p.notify(m.fn, append(append([]any{}, m.args...), int64(-1), int64(-1))...)
+	m.send(-1, -1)
 }

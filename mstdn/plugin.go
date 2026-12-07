@@ -68,7 +68,12 @@ type buffer struct {
 	closed  bool            // the buffer was closed (or opened again)
 	name    string          // of the timeline in the cache: user@server/path
 	saving  *time.Timer     // the statuses are kept in the cache soon
+	limit   int             // how many statuses are fetched at once (0: as the server does)
 }
+
+// MaxFetch is how many statuses are fetched at once at most (the most the
+// servers give).
+const MaxFetch = 40
 
 // Options are those of New.
 type Options struct {
@@ -503,12 +508,13 @@ func (p *Plugin) statusAt(params []any) (*buffer, *api.Status, error) {
 	return b, it.Status, nil
 }
 
-// open(bufnr, bufname) starts the timeline of a mstdn:// buffer (again
-// when it was).
+// open(bufnr, bufname [, rows]) starts the timeline of a mstdn:// buffer
+// (again when it was). rows: the lines of its window, the statuses
+// fetched at once (MaxFetch at most; those of the cache are all shown).
 func (p *Plugin) open(ctx context.Context, params []any) (any, error) {
-	var bufnr int
+	var bufnr, rows int
 	var bufname string
-	if err := sdk.DecodeArgs(params, &bufnr, &bufname); err != nil {
+	if err := sdk.DecodeArgs(params, &bufnr, &bufname, sdk.Optional(&rows)); err != nil {
 		return nil, err
 	}
 	p.closeBufnr(bufnr)
@@ -522,7 +528,8 @@ func (p *Plugin) open(ctx context.Context, params []any) (any, error) {
 		return nil, fmt.Errorf("%w (log in with :call mstdn#user#login('%s'))", err, serverOf(uri.User))
 	}
 	b := &buffer{bufnr: bufnr, acc: acc, src: uri.Source, loading: map[string]bool{},
-		name: strings.TrimSuffix(strings.TrimPrefix(bufname, "mstdn://"), "/")}
+		limit: min(max(rows, 0), MaxFetch),
+		name:  strings.TrimSuffix(strings.TrimPrefix(bufname, "mstdn://"), "/")}
 	p.mu.Lock()
 	p.buffers[bufnr] = b
 	p.mu.Unlock()
@@ -728,13 +735,18 @@ func (p *Plugin) fill(b *buffer, lm string) error {
 	if newer != nil {
 		maxID = newer.ID
 	}
-	label := "latest"
-	if newer != nil {
-		label = "older"
-	}
-	meter := p.meter("mstdn#internal#progress", b.bufnr, label)
+	// (How much came, on the line of lm.)
+	meter := newMeter(func(done, total int64) {
+		if done < 0 {
+			return
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.tl.SetProgress(lm, done, total)
+		p.sync(b)
+	})
 	defer meter.done()
-	statuses, err := p.client.Timeline(api.WithProgress(p.ctx, meter.part(0)), b.acc, b.src, maxID)
+	statuses, err := p.client.Timeline(api.WithProgress(p.ctx, meter.part(0)), b.acc, b.src, maxID, b.limit)
 	if err != nil {
 		return fmt.Errorf("%s: %w", b.acc, err)
 	}

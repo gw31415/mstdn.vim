@@ -23,6 +23,8 @@ const (
 // loadMoreLine is the line of the LOAD MORE it, the last item or not.
 func loadMoreLine(it Item, last bool) string {
 	switch {
+	case it.Loading && it.Progress != "":
+		return "            ⋯ loading " + it.Progress + " ⋯"
 	case it.Loading:
 		return LoadingLine
 	case last:
@@ -197,4 +199,26 @@ func Marks(it Item) string {
 		return "boost"
 	}
 	return ""
+}
+
+// Size is a number of bytes to read: "120 KB", "1.5 MB".
+func Size(n int64) string {
+	switch {
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1024*1024:
+		return fmt.Sprintf("%d KB", (n+512)/1024)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/1048576)
+}
+
+// Bar shows how much came: done of total bytes (total <= 0: not known,
+// the bytes only), as mstdn#internal#bar() does.
+func Bar(done, total int64) string {
+	if total <= 0 {
+		return Size(done)
+	}
+	pct := min(100, done*100/total)
+	n := int(pct / 10)
+	return fmt.Sprintf("%s%s %d%% %s/%s", strings.Repeat("▰", n), strings.Repeat("▱", 10-n), pct, Size(done), Size(total))
 }

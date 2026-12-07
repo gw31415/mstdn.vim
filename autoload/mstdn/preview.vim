@@ -100,7 +100,7 @@ function! mstdn#preview#open(lnum = line('.'), show = {}) abort
         \ media: detail.media, images: detail.images, cw: detail.cw,
         \ sensitive: detail.sensitive, links: detail.links, show: show, index: 0, room: -1,
         \ backend: mstdn#preview#backend(), text: 0, image: 0, kitty: 0, img: 0,
-        \ thumbs: 0, tlnum: 0, timage: 0, tkitty: 0, timg: 0}
+        \ thumbs: 0, tlnum: 0, timage: 0, tkitty: 0, timg: 0, frame: [], loading: 0}
   let lines = detail.lines
   if detail.images && s:p.backend !=# 'none'
     " The thumbnails, side by side on blank lines under the author and the
@@ -531,7 +531,7 @@ function! mstdn#preview#_thumbs(token, res) abort
     return
   endif
   try
-    call s:thumbs_text('')
+    call s:thumbs_text([])
     call s:close_thumbs(s:p)
     let pos = s:thumbs_pos()
     if empty(pos)
@@ -617,58 +617,97 @@ function! mstdn#preview#_progress(token, done, total) abort
     return
   endif
   if get(s:p, 'ttoken', -1) == a:token
-    call s:thumbs_text(a:done < 0 ? '' : '  ⟳ ' .. mstdn#internal#bar(a:done, a:total))
-  elseif get(s:p, 'token', -1) == a:token
-    call s:set_title(a:done < 0 ? s:hints()
-          \ : printf(' ⟳ %d/%d %s ', s:p.index, s:p.media, mstdn#internal#bar(a:done, a:total)))
+    call s:thumbs_text(a:done < 0 ? [] : ['⟳ loading', mstdn#internal#bar(a:done, a:total)])
+  elseif get(s:p, 'token', -1) == a:token && s:p.loading && a:done >= 0
+    let [_, _, rows, cols] = s:p.frame
+    call s:center(s:p.image, rows, cols, ['⟳ loading', mstdn#internal#bar(a:done, a:total)])
   endif
 endfunction
 
-" {text} on the middle line of the thumbnails (under them: it shows while
-" they come).
-function! s:thumbs_text(text) abort
+" The frame of the image selected, where it will be (#{room, rows, cols}),
+" drawn while it comes, with what came at its center.
+function! mstdn#preview#_frame(token, res) abort
+  if empty(s:p) || get(s:p, 'token', -1) != a:token
+    return
+  endif
+  try
+    call s:close_image(s:p)
+    let s:p.room = a:res.room
+    let [line, col] = s:place(s:p.rooms[a:res.room], a:res.rows, a:res.cols)
+    let s:p.image = s:open_blank(line, col, a:res.rows, a:res.cols, s:image_title())
+    let s:p.frame = [line, col, a:res.rows, a:res.cols]
+    let s:p.loading = 1
+    call s:center(s:p.image, a:res.rows, a:res.cols, ['⟳ loading'])
+  catch
+    call mstdn#internal#msg('image: ' .. v:exception, 'ERROR')
+  endtry
+endfunction
+
+function! s:image_title() abort
+  return s:p.media > 1 ? printf(' %d/%d ', s:p.index, s:p.media) : ''
+endfunction
+
+" {lines} at the center of the window {winid} of {rows} x {cols} cells.
+function! s:center(winid, rows, cols, lines) abort
+  let text = repeat([''], a:rows)
+  let top = max([0, (a:rows - len(a:lines)) / 2])
+  for i in range(min([len(a:lines), a:rows]))
+    let l = a:lines[i]
+    while strdisplaywidth(l) > a:cols
+      let l = substitute(l, '.$', '', '')
+    endwhile
+    let text[top + i] = repeat(' ', (a:cols - strdisplaywidth(l)) / 2) .. l
+  endfor
+  if has('nvim')
+    if nvim_win_is_valid(a:winid)
+      call nvim_buf_set_lines(nvim_win_get_buf(a:winid), 0, -1, v:true, text)
+    endif
+  else
+    call popup_settext(a:winid, text)
+  endif
+  if mode() !~# '^c'
+    redraw
+  endif
+endfunction
+
+" {lines} at the center of the lines of the thumbnails (under them: they
+" show while the thumbnails come).
+function! s:thumbs_text(lines) abort
   if s:p.tlnum == 0 || s:p.text == 0
     return
   endif
-  let lnum = s:p.tlnum + s:p.thumbs / 2
-  " (One line: a line wrapped would move the thumbnails.)
-  let text = a:text
   let width = s:text_width(s:p.lines)
-  while strdisplaywidth(text) > width
-    let text = substitute(text, '.$', '', '')
-  endwhile
+  let text = repeat([''], s:p.thumbs)
+  let top = max([0, (s:p.thumbs - len(a:lines)) / 2])
+  for i in range(min([len(a:lines), s:p.thumbs]))
+    " (One line each: a line wrapped would move the thumbnails.)
+    let l = a:lines[i]
+    while strdisplaywidth(l) > width
+      let l = substitute(l, '.$', '', '')
+    endwhile
+    let text[top + i] = repeat(' ', (width - strdisplaywidth(l)) / 2) .. l
+  endfor
   let buf = winbufnr(s:p.text)
-  if buf < 0 || getbufline(buf, lnum) ==# [text]
+  let [first, last] = [s:p.tlnum, s:p.tlnum + s:p.thumbs - 1]
+  if buf < 0 || getbufline(buf, first, last) ==# text
     return
   endif
   if has('nvim')
-    call nvim_buf_set_lines(buf, lnum - 1, lnum, v:true, [text])
+    call nvim_buf_set_lines(buf, first - 1, last, v:true, text)
   else
-    call setbufline(buf, lnum, text)
+    call setbufline(buf, first, text)
   endif
   if mode() !~# '^c'
     redraw
   endif
 endfunction
 
-" {title} on the border of the popup of the text.
-function! s:set_title(title) abort
-  if s:p.text == 0
-    return
-  endif
-  if has('nvim')
-    if nvim_win_is_valid(s:p.text)
-      call nvim_win_set_config(s:p.text, #{title: a:title, title_pos: 'right'})
-    endif
-  else
-    call popup_setoptions(s:p.text, #{title: a:title})
-  endif
-  if mode() !~# '^c'
-    redraw
-  endif
-endfunction
 
 function! mstdn#preview#_error(token, msg) abort
+  if !empty(s:p) && get(s:p, 'token', -1) == a:token && s:p.loading
+    let [_, _, rows, cols] = s:p.frame
+    call s:center(s:p.image, rows, cols, ['(could not load it)'])
+  endif
   if !empty(s:p) && (get(s:p, 'token', -1) == a:token || get(s:p, 'ttoken', -1) == a:token)
     call mstdn#internal#msg(a:msg, 'ERROR')
   endif
@@ -681,10 +720,17 @@ function! mstdn#preview#_image(token, res) abort
     return
   endif
   try
-    call s:close_image(s:p)
     let s:p.room = a:res.room
     let [line, col] = s:place(s:p.rooms[a:res.room], a:res.rows, a:res.cols)
-    let title = s:p.media > 1 ? printf(' %d/%d ', s:p.index, s:p.media) : ''
+    let frame = [line, col, a:res.rows, a:res.cols]
+    let title = s:image_title()
+    let s:p.loading = 0
+    if s:p.backend !=# 'vim' && s:p.image != 0 && get(s:p, 'frame', []) == frame
+      " The frame drawn while it came: the image goes in it.
+      call s:center(s:p.image, a:res.rows, a:res.cols, [])
+    else
+      call s:close_image(s:p)
+    endif
     if s:p.backend ==# 'vim'
       let s:p.image = popup_create('', #{
             \ line: line, col: col, pos: 'topleft', fixed: 1,
@@ -693,7 +739,10 @@ function! mstdn#preview#_image(token, res) abort
             \ borderhighlight: ['MstdnPopupBorder'], zindex: 201,
             \ })
     else
-      let s:p.image = s:open_blank(line, col, a:res.rows, a:res.cols, title)
+      if s:p.image == 0
+        let s:p.image = s:open_blank(line, col, a:res.rows, a:res.cols, title)
+        let s:p.frame = frame
+      endif
       redraw
       let [row, c] = s:inner(s:p.image)
       if s:p.backend ==# 'nvim'
@@ -726,6 +775,8 @@ function! s:write_term(s) abort
 endfunction
 
 function! s:close_image(p) abort
+  let a:p.frame = []
+  let a:p.loading = 0
   if !empty(a:p.kitty)
     call s:write_term(printf("\e_Ga=d,d=I,i=%s,q=2\e\\", a:p.kitty))
     let a:p.kitty = 0

@@ -96,6 +96,18 @@ func (p *Plugin) image(ctx context.Context, params []any) (any, error) {
 			return nil
 		}
 		url := p.imageURL(m, req)
+		if !p.cached(url) {
+			// The frame of the image, where it will be, while it comes.
+			w, h := m.Size()
+			if w <= 0 || h <= 0 {
+				w, h = 4, 3 // (a guess: it is drawn again if it is not so)
+			}
+			if l := imageview.Plan(w, h, req); l.Room >= 0 {
+				p.notify("mstdn#preview#_frame", token, map[string]any{
+					"cols": int64(l.Cols), "rows": int64(l.Rows), "room": int64(l.Room),
+				})
+			}
+		}
 		if err := show(url); err != nil {
 			p.notify("mstdn#preview#_error", token, err.Error())
 		}
@@ -159,6 +171,12 @@ func (p *Plugin) thumbnails(ctx context.Context, params []any) (any, error) {
 		return nil
 	})
 	return nil, nil
+}
+
+// cached says whether the data of url is kept, in memory or on disk.
+func (p *Plugin) cached(url string) bool {
+	_, ok := p.images.Get(url)
+	return ok || p.cache.HasMedia(url)
 }
 
 // download returns the data of url: kept in memory, else on disk (the

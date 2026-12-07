@@ -84,26 +84,25 @@ by that user), `↳` (a reply), the media and "(edited)". A status with a
 content warning shows `CW: ...` only; the popup shows the rest. The sign
 column shows your favourites (`★`) and boosts (`↻`).
 
-The 20 latest statuses come first, and "LOAD MORE: older" below them loads
-the older ones (<CR> on it). "LOAD MORE: missed while disconnected" comes
-where statuses may be missing: after the connection came back, the
-statuses of while it was lost are loaded up to it. A LOAD MORE being
-loaded shows "loading…".
+The latest statuses come first, as many as the window has lines (40 at
+most), and "LOAD MORE: older" below them loads as many older ones (<CR> on
+it). "LOAD MORE: missed while disconnected" comes where statuses may be
+missing: after the connection came back, the statuses of while it was lost
+are loaded up to it. A LOAD MORE being loaded shows how much came, where
+the statuses will be: >
+
+	            ⋯ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB ⋯
+<
+(only the bytes when the server does not say how many come).
 
 A timeline opened again shows at once the statuses it showed last (kept in
-the cache, |mstdn-cache|), with "loading…" above them while the latest
-come; they replace those of the cache, and the LOAD MORE goes when they
+the cache, |mstdn-cache|; all of them, whatever the size of the window),
+with "loading" above them while the latest come; they replace those of the cache, and the LOAD MORE goes when they
 reach them.
 
 The window bar (Neovim) or the status line (Vim, when the window has none
 of its own) shows the timeline and its state (|mstdn#timeline#state()|):
 "live", "connecting", "disconnected, reconnecting" or "not logged in".
-While statuses are loaded, it shows how much came: >
-
-	● live  gw31415@mstdn.jp/home   ⟳ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB
-<
-(only the bytes, `⟳ loading 2 KB`, when the server does not say how many
-come).
 |g:mstdn#title| 0 leaves them alone.
 
 The connection is checked every 30 seconds, and connected again when it is
@@ -135,10 +134,12 @@ size), its shape kept; the other images of the status go in the same
 area. The preview is downloaded when it has the pixels
 shown, else the original.
 
-While the media are downloaded, the place of the thumbnails shows a bar of
-how much came, and the border of the popup that of the image selected
-(`⟳ 1/3 ▰▰▱▱▱▱▱▱▱▱ 25% 1 KB/4 KB`). The media downloaded are kept in
-the cache (|mstdn-cache|): they are not downloaded again.
+While the media are downloaded, the place of the thumbnails shows how much
+came at its center (`⟳ loading` and `▰▰▱▱▱▱▱▱▱▱ 25% 1 KB/4 KB`); and the
+frame of the image selected is drawn where the image will be, at its size
+(when the server tells it), with how much came at its center. The media
+downloaded are kept in the cache (|mstdn-cache|): they are not downloaded
+again.
 
 The images of the status are shown in the way |g:mstdn#image_backend|
 chooses:

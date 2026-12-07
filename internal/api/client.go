@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -227,13 +228,16 @@ func (c *Client) VerifyCredentials(ctx context.Context, server, token string) (s
 }
 
 // Timeline gets the latest statuses of src, or those older than maxID.
-func (c *Client) Timeline(ctx context.Context, acc Account, src Source, maxID string) ([]*Status, error) {
+func (c *Client) Timeline(ctx context.Context, acc Account, src Source, maxID string, limit int) ([]*Status, error) {
 	q := url.Values{}
 	for k, v := range src.Query {
 		q[k] = v
 	}
 	if maxID != "" {
 		q.Set("max_id", maxID)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
 	}
 	res, err := c.Do(ctx, acc, http.MethodGet, c.URL(acc.Server, src.Path, q), nil, "")
 	if err != nil {

@@ -105,6 +105,15 @@ func (c *Cache) Media(url string) ([]byte, bool) {
 	return data, true
 }
 
+// HasMedia says whether the media of url is kept.
+func (c *Cache) HasMedia(url string) bool {
+	if c == nil || c.Dir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(c.mediaDir(), key(url)))
+	return err == nil
+}
+
 // PutMedia keeps the media of url, and removes the least recently used
 // when there are more than MediaBytes.
 func (c *Cache) PutMedia(url string, data []byte) error {

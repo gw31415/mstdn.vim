@@ -15,7 +15,8 @@ import (
 // those around it were not fetched (the connection was lost).
 type Item struct {
 	LoadMore  bool
-	Loading   bool // a LOAD MORE being fetched
+	Loading   bool   // a LOAD MORE being fetched
+	Progress  string // how much of it came (Bar), while it is fetched
 	ID        string
 	CreatedAt time.Time
 	Status    *api.Status // nil for a LOAD MORE
@@ -128,6 +129,15 @@ func (t *Timeline) Add(statuses []*api.Status) {
 func (t *Timeline) SetLoading(id string, loading bool) {
 	if i := t.Index(id); i >= 0 && t.Items[i].LoadMore {
 		t.Items[i].Loading = loading
+		t.Items[i].Progress = ""
+	}
+}
+
+// SetProgress shows how much of the LOAD MORE id came: done of total
+// bytes (total < 0: not known).
+func (t *Timeline) SetProgress(id string, done, total int64) {
+	if i := t.Index(id); i >= 0 && t.Items[i].Loading {
+		t.Items[i].Progress = Bar(done, total)
 	}
 }
 

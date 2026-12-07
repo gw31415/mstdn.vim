@@ -10,7 +10,10 @@ function! mstdn#timeline#_load(bufnr) abort
     autocmd!
     execute printf('autocmd BufWipeout,BufDelete <buffer=%d> call s:close(%d)', a:bufnr, a:bufnr)
   augroup END
-  call goda_mstdn#notify('open', a:bufnr, bufname(a:bufnr))
+  " (The statuses fetched at once: those the window shows.)
+  let winid = bufwinid(a:bufnr)
+  let rows = winid > 0 ? winheight(winid) : &lines - &cmdheight - 2
+  call goda_mstdn#notify('open', a:bufnr, bufname(a:bufnr), rows)
 endfunction
 
 function! s:close(bufnr) abort
@@ -212,14 +215,7 @@ endfunction
 function! mstdn#timeline#title() abort
   let state = mstdn#timeline#state()
   let mark = state ==# 'live' ? '●' : state ==# 'connecting' ? '◌' : '○'
-  let progress = get(b:, 'mstdn_progress', {})
-  let name = substitute(bufname(), '^mstdn://', '', '')
-  if empty(progress)
-    return printf(' %s %s  %s   (<F1>: keys)', mark, state, name)
-  endif
-  " (Short: the window bar of a narrow window cuts it.)
-  return printf(' %s %s  %s   ⟳ loading%s %s', mark, state, name,
-        \ progress.label ==# 'older' ? ' older' : '', mstdn#internal#bar(progress.done, progress.total))
+  return printf(' %s %s  %s   (<F1>: keys)', mark, state, substitute(bufname(), '^mstdn://', '', ''))
 endfunction
 
 " g?: the keys.

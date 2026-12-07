@@ -184,3 +184,29 @@ func TestDetailHidden(t *testing.T) {
 		t.Errorf("shown:\n%s", shown)
 	}
 }
+
+func TestBar(t *testing.T) {
+	for _, c := range []struct {
+		done, total int64
+		want        string
+	}{
+		{1536, 4096, "▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB"},
+		{300, -1, "300 B"},
+		{3 << 20, 3 << 20, "▰▰▰▰▰▰▰▰▰▰ 100% 3.0 MB/3.0 MB"},
+	} {
+		if got := Bar(c.done, c.total); got != c.want {
+			t.Errorf("Bar(%d, %d) = %q", c.done, c.total, got)
+		}
+	}
+	var tl Timeline
+	lm := tl.AddLoadMore()
+	tl.SetLoading(lm, true)
+	tl.SetProgress(lm, 1536, 4096)
+	if l := loadMoreLine(tl.Items[0], true); l != "            ⋯ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB ⋯" {
+		t.Error(l)
+	}
+	tl.SetLoading(lm, false)
+	if tl.Items[0].Progress != "" {
+		t.Error("progress kept")
+	}
+}

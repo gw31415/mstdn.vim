@@ -90,9 +90,10 @@ by `@shougo`), `↳` (a reply), the media and "(edited)", before the text
 only `CW: ...`. The sign column shows your favourites (`★`) and boosts
 (`↻`). The window bar (Neovim) or the status line (Vim) shows the timeline
 and its state: `● live`, `◌ connecting`, `○ disconnected, reconnecting`.
-While statuses are loaded it shows how much came
-(`⟳ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB`), and so do the popup for
-its media.
+The first statuses are as many as the window has lines (40 at most). While
+they are loaded, the line where they will be shows how much came
+(`⋯ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB ⋯`); so do the place of the
+thumbnails, and the frame of the image, drawn where the image will be.
 
 ### Keys
 

@@ -326,8 +326,13 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Sort(sort.Reverse(sort.IntSlice(ids)))
-	if len(ids) > 20 {
-		ids = ids[:20]
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 20
+	}
+	limit = min(limit, 40)
+	if len(ids) > limit {
+		ids = ids[:limit]
 	}
 	list := []any{}
 	for _, id := range ids {

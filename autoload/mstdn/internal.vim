@@ -172,16 +172,3 @@ function! mstdn#internal#bar(done, total, width = 10) abort
   return printf('%s%s %d%% %s/%s', repeat('▰', n), repeat('▱', a:width - n), pct,
         \ mstdn#internal#size(a:done), mstdn#internal#size(a:total))
 endfunction
-
-" The timeline {bufnr} is fetching {label} ("latest", "older"): {done} of
-" {total} bytes came; {done} < 0: it is over.
-function! mstdn#internal#progress(bufnr, label, done, total) abort
-  if !bufloaded(a:bufnr)
-    return
-  endif
-  call setbufvar(a:bufnr, 'mstdn_progress',
-        \ a:done < 0 ? {} : #{label: a:label, done: a:done, total: a:total})
-  if !empty(win_findbuf(a:bufnr)) && mode() !~# '^c'
-    redrawstatus!
-  endif
-endfunction

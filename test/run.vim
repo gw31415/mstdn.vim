@@ -28,20 +28,18 @@ try
 
   call s:check(mstdn#user#login_users() == [s:user], 'login_users')
 
-  " The timeline.
+  " The timeline: as many statuses as the window shows.
+  set lines=16
+  let s:rows = winheight(0)
   execute 'edit mstdn://' .. s:user .. '/home'
   call s:check(&filetype ==# 'mstdn', 'filetype')
-  call s:wait('line("$") == 21', 'the timeline')
+  call s:wait('line("$") == s:rows + 1', 'the timeline: ' .. line('$') .. ' lines for ' .. s:rows)
   call s:check(getline(1) =~# '^\%(\d\d/\d\d\|     \) \d\d:\d\d @bob_b \+status 30', 'line 1: ' .. getline(1))
   call s:check(getline('$') =~# 'LOAD MORE', 'LOAD MORE')
   call s:check(!&modifiable, 'modifiable')
 
-  " The loading bar: gone once the statuses came; the cache.
-  call s:wait('empty(get(b:, "mstdn_progress", {}))', 'the end of the loading bar')
-  call s:check(mstdn#timeline#title() !~# '⟳', 'title: ' .. mstdn#timeline#title())
-  call mstdn#internal#progress(bufnr(), 'latest', 1536, 4096)
-  call s:check(mstdn#timeline#title() =~# '⟳ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB$', 'bar: ' .. mstdn#timeline#title())
-  call mstdn#internal#progress(bufnr(), 'latest', -1, -1)
+  " The cache; the bar of what is loaded.
+  call s:check(mstdn#internal#bar(1536, 4096) ==# '▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB', 'bar')
   call s:check(mstdn#internal#bar(300, -1) ==# '300 B', 'bar without the total')
   call s:check(mstdn#cache#size().dir ==# $MSTDN_VIM_CACHE, 'cache dir: ' .. string(mstdn#cache#size()))
 
@@ -82,7 +80,7 @@ try
   call s:check(line('$') == s:n, 'G or \\f loads')
   " LOAD MORE at the end, with <CR>.
   execute "normal \<CR>"
-  call s:wait('line("$") == s:n + 10', 'LOAD MORE')
+  call s:wait('line("$") == s:n + s:rows', 'LOAD MORE')
 
   " The buffer deleted.
   let s:bufnr = bufnr()

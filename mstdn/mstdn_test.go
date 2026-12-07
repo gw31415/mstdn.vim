@@ -341,12 +341,6 @@ func TestCache(t *testing.T) {
 	p, e, call := newPlugin()
 	call("open", int64(3), "mstdn://"+user+"/home")
 	waitFor(t, "the timeline", func() bool { return len(e.lines(3)) == 21 })
-	waitFor(t, "the end of the fetch", func() bool {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		a := e.last["mstdn#internal#progress"]
-		return len(a) == 4 && a[1] == "latest" && a[2] == int64(-1)
-	})
 	call("close", int64(3))
 	p.Close(context.Background())
 	if n, _ := call("cacheSize"); n.(map[string]any)["timelines"] != 1 {
