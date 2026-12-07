@@ -232,6 +232,8 @@ function! s:open_text(lines) abort
   call setwinvar(winid, '&wrap', 1)
   call setwinvar(winid, '&linebreak', 1)
   call setwinvar(winid, '&winhighlight', 'Normal:MstdnPopup,FloatBorder:MstdnPopupBorder')
+  " Not see-through with a global 'winblend': the text would mix with the timeline.
+  call setwinvar(winid, '&winblend', 0)
   return winid
 endfunction
 
@@ -253,6 +255,8 @@ function! s:open_blank(line, col, rows, cols, title) abort
         \ title: a:title, title_pos: 'center', focusable: v:false, zindex: 201,
         \ })
   call setwinvar(winid, '&winhighlight', 'Normal:MstdnPopup,FloatBorder:MstdnPopupBorder')
+  " Not see-through with a global 'winblend': the text would mix with the timeline.
+  call setwinvar(winid, '&winblend', 0)
   return winid
 endfunction
 
