@@ -30,10 +30,11 @@ try
 
   " The timeline: as many statuses as the window shows.
   set lines=16
-  let s:rows = winheight(0)
   execute 'edit mstdn://' .. s:user .. '/home'
+  " (Its height with the window bar of Neovim.)
+  let s:rows = winheight(0)
   call s:check(&filetype ==# 'mstdn', 'filetype')
-  call s:wait('line("$") == s:rows + 1', 'the timeline: ' .. line('$') .. ' lines for ' .. s:rows)
+  call s:wait('line("$") == s:rows + 1', 'the timeline: ' .. s:rows .. ' lines')
   call s:check(getline(1) =~# '^\%(\d\d/\d\d\|     \) \d\d:\d\d @bob_b \+status 30', 'line 1: ' .. getline(1))
   call s:check(getline('$') =~# 'LOAD MORE', 'LOAD MORE')
   call s:check(!&modifiable, 'modifiable')
