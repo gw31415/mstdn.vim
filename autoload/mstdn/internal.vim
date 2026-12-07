@@ -1,0 +1,152 @@
+" Internal: the functions the binary of mstdn.vim calls.
+
+" Show a message. {level} is "INFO", "WARN" or "ERROR".
+function! mstdn#internal#msg(msg, level) abort
+  if has('nvim')
+    call luaeval('vim.notify(_A[1], vim.log.levels[_A[2]], {title = "mstdn.vim"})',
+          \ ['mstdn.vim: ' .. a:msg, a:level ==# 'INFO' || a:level ==# 'WARN' ? a:level : 'ERROR'])
+  elseif a:level ==# 'INFO'
+    " (One line: a longer one would wait for Enter.)
+    let msg = 'mstdn.vim: ' .. a:msg
+    if strdisplaywidth(msg) > v:echospace
+      while strdisplaywidth(msg) > v:echospace - 1
+        let msg = strcharpart(msg, 0, strcharlen(msg) - 1)
+      endwhile
+      let msg ..= '…'
+    endif
+    echo msg
+  else
+    execute 'echohl' a:level ==# 'WARN' ? 'WarningMsg' : 'ErrorMsg'
+    echomsg 'mstdn.vim: ' .. a:msg
+    echohl None
+  endif
+endfunction
+
+" The state of the timeline {bufnr} changed: "live", "connecting"...
+function! mstdn#internal#state(bufnr, state) abort
+  if !bufloaded(a:bufnr)
+    return
+  endif
+  call setbufvar(a:bufnr, 'mstdn_state', a:state)
+  call s:placeholder(a:bufnr)
+  if !empty(win_findbuf(a:bufnr)) && mode() !~# '^c'
+    redrawstatus!
+  endif
+endfunction
+
+" The line of an empty timeline: what it waits for.
+function! s:placeholder(bufnr) abort
+  if !getbufvar(a:bufnr, 'mstdn_empty', 1)
+    return
+  endif
+  let state = getbufvar(a:bufnr, 'mstdn_state', '')
+  let text = state ==# 'live' ? '  (no statuses yet)'
+        \ : state ==# '' || state ==# 'connecting' ? '  (connecting…)'
+        \ : '  (' .. state .. ')'
+  if getbufline(a:bufnr, 1, '$') != [text]
+    call setbufvar(a:bufnr, '&modifiable', 1)
+    silent call deletebufline(a:bufnr, 1, '$')
+    call setbufline(a:bufnr, 1, text)
+    call setbufvar(a:bufnr, '&modifiable', 0)
+    call setbufvar(a:bufnr, '&modified', 0)
+  endif
+endfunction
+
+" {user} logged in: its timelines (empty when they were opened before) are
+" opened again.
+function! mstdn#internal#logged_in(user) abort
+  for info in getbufinfo(#{bufloaded: 1})
+    if stridx(info.name, 'mstdn://' .. a:user .. '/') == 0
+      call mstdn#timeline#_load(info.bufnr)
+    endif
+  endfor
+endfunction
+
+function! s:define_signs() abort
+  " (Signs of ambiguous width take two cells each with 'ambiwidth' double.)
+  let double = &ambiwidth ==# 'double'
+  if get(s:, 'signs_double', -1) == double
+    return
+  endif
+  let s:signs_double = double
+  call sign_define('mstdn_fav', #{text: double ? '*' : '★', texthl: 'MstdnFavourited'})
+  call sign_define('mstdn_boost', #{text: double ? 'R' : '↻', texthl: 'MstdnBoosted'})
+  call sign_define('mstdn_favboost', #{text: double ? '*R' : '★↻', texthl: 'MstdnFavourited'})
+endfunction
+
+" Change the lines of the timeline {bufnr} as {ops} say (see
+" timeline.Op of the Go side), and place {signs} (#{lnum, name}).
+" Lines appended or deleted above the cursor move it with its status; a
+" window at the top stays at the top, where the new statuses come.
+function! mstdn#internal#apply(bufnr, ops, signs) abort
+  if !bufloaded(a:bufnr)
+    return
+  endif
+  try
+    call s:apply(a:bufnr, a:ops, a:signs)
+  catch
+    call mstdn#internal#msg('cannot update the timeline (:call mstdn#timeline#redraw()): '
+          \ .. v:exception, 'ERROR')
+  endtry
+endfunction
+
+function! s:apply(bufnr, ops, signs) abort
+  let tops = {}
+  for winid in win_findbuf(a:bufnr)
+    let info = getwininfo(winid)[0]
+    if info.topline == 1
+      let tops[winid] = line('.', winid) == 1
+    endif
+  endfor
+  let empty = getbufvar(a:bufnr, 'mstdn_empty', 1)
+  " The ids of the items of the lines.
+  let ids = getbufvar(a:bufnr, 'mstdn_ids', [])
+  call setbufvar(a:bufnr, '&modifiable', 1)
+  try
+    for op in a:ops
+      if op.op ==# 'reset'
+        silent call deletebufline(a:bufnr, 1, '$')
+        let lines = op.lines is v:null ? [] : op.lines
+        call setbufline(a:bufnr, 1, empty(lines) ? [''] : lines)
+        let empty = empty(lines)
+        let ids = op.ids is v:null ? [] : copy(op.ids)
+      elseif op.op ==# 'delete'
+        silent call deletebufline(a:bufnr, op.lnum, op.lnum + op.count - 1)
+        call remove(ids, op.lnum - 1, op.lnum + op.count - 2)
+        let empty = empty(ids)
+      elseif op.op ==# 'insert'
+        call appendbufline(a:bufnr, op.lnum, op.lines)
+        call extend(ids, op.ids, op.lnum)
+        if empty
+          " (The empty line of an empty buffer is not a status.)
+          silent call deletebufline(a:bufnr, '$')
+          let empty = 0
+        endif
+      elseif op.op ==# 'set'
+        call setbufline(a:bufnr, op.lnum, op.lines)
+        let ids[op.lnum - 1 : op.lnum + len(op.ids) - 2] = op.ids
+      endif
+    endfor
+  finally
+    call setbufvar(a:bufnr, 'mstdn_empty', empty)
+    call setbufvar(a:bufnr, 'mstdn_ids', ids)
+    call setbufvar(a:bufnr, '&modifiable', 0)
+    call setbufvar(a:bufnr, '&modified', 0)
+  endtry
+  for [winid, at_first] in items(tops)
+    let winid = str2nr(winid)
+    if at_first
+      call win_execute(winid, 'call cursor(1, 1)')
+    endif
+    call win_execute(winid, 'call winrestview(#{topline: 1})')
+  endfor
+  call s:placeholder(a:bufnr)
+  call mstdn#preview#_lines_changed(a:bufnr)
+  call s:define_signs()
+  call sign_unplace('mstdn', #{buffer: a:bufnr})
+  call sign_placelist(map(copy(a:signs),
+        \ {_, s -> #{buffer: a:bufnr, group: 'mstdn', name: s.name, lnum: s.lnum}}))
+  if !empty(win_findbuf(a:bufnr)) && mode() !~# '^c'
+    redraw
+  endif
+endfunction
