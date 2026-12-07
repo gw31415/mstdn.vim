@@ -91,8 +91,14 @@ lost. Wiping out the buffer (|:bwipeout|) closes the timeline.
 author, the time, the content warning and the content, the counts, the
 media and the URL. It closes when the cursor moves.
 
-The images of the status are shown next to it, in the way
-|g:mstdn#image_backend| chooses:
+The image takes the largest free area next to the popup (below, above,
+at the right or at the left of it, not on the line of the cursor), as
+large as the area lets it (at most 3 times its size), its shape kept. The
+preview of the image is downloaded when it has the pixels shown, else the
+image itself.
+
+The images of the status are shown in the way |g:mstdn#image_backend|
+chooses:
 
 	vim	the image popups of Vim (|+image|)
 	nvim	vim.ui.img of Neovim (0.13 and newer)
@@ -128,14 +134,11 @@ g:mstdn#image_backend				*g:mstdn#image_backend*
 g:mstdn#cell_pixels				*g:mstdn#cell_pixels*
 	The size of a cell of the screen in pixels, [width, height]. By
 	default from |getcellpixels()| (Vim), or the pixel size of the
-	terminal (Neovim, with LuaJIT), else [8, 16]. An image takes the
-	cells its pixels fill (at most |g:mstdn#image_max_cols| x
-	|g:mstdn#image_max_rows|, and the room on the screen), keeping its
-	shape.
+	terminal (Neovim, with LuaJIT), else [8, 16].
 
 g:mstdn#image_max_cols				*g:mstdn#image_max_cols*
 g:mstdn#image_max_rows				*g:mstdn#image_max_rows*
-	The most columns (default 60) and lines (default 20) of an image.
+	The most columns and lines of an image (default 0: no limit).
 
 g:mstdn#popup_width				*g:mstdn#popup_width*
 	The width of the popup (default 78).

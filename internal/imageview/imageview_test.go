@@ -10,17 +10,35 @@ import (
 	"testing"
 )
 
-func TestFit(t *testing.T) {
-	r := Request{MaxCols: 40, MaxRows: 10, CellWidth: 8, CellHeight: 16}
-	for _, c := range []struct{ w, h, pw, ph, cols, rows int }{
-		{800, 600, 213, 160, 27, 10},
-		{100, 50, 100, 50, 13, 4},
-		{1000, 100, 320, 32, 40, 2},
+func TestPlan(t *testing.T) {
+	// Below (8 x 40), at the right (30 x 20) of the text.
+	r := Request{Rooms: []Room{{Rows: 8, Cols: 40}, {Rows: 30, Cols: 20}}, CellWidth: 8, CellHeight: 16}
+	for _, c := range []struct {
+		w, h             int
+		room, cols, rows int
+		sw, sh           int
+	}{
+		// Landscape: below, as high as it is.
+		{800, 600, 0, 22, 8, 170, 128},
+		// Portrait: at the right, as wide as it is.
+		{600, 800, 1, 20, 14, 160, 213},
+		// Small: at most 3 times.
+		{20, 10, 0, 8, 2, 60, 30},
 	} {
-		pw, ph, cols, rows := Fit(c.w, c.h, r)
-		if pw != c.pw || ph != c.ph || cols != c.cols || rows != c.rows {
-			t.Errorf("%dx%d: %d %d %d %d", c.w, c.h, pw, ph, cols, rows)
+		l := Plan(c.w, c.h, r)
+		if l.Room != c.room || l.Cols != c.cols || l.Rows != c.rows || l.ScreenW != c.sw || l.ScreenH != c.sh {
+			t.Errorf("%dx%d: %+v", c.w, c.h, l)
 		}
+		if l.NeedW != 2*l.ScreenW {
+			t.Errorf("%dx%d: guessed cells, need %d", c.w, c.h, l.NeedW)
+		}
+	}
+	r.Exact = true
+	if l := Plan(800, 600, r); l.NeedW != l.ScreenW {
+		t.Errorf("exact: %+v", l)
+	}
+	if l := Plan(800, 600, Request{Rooms: []Room{{Rows: 0, Cols: 3}}}); l.Room != -1 {
+		t.Errorf("no room: %+v", l)
 	}
 }
 
@@ -32,11 +50,14 @@ func pngOf(w, h int) []byte {
 
 func TestPrepare(t *testing.T) {
 	dir := t.TempDir()
-	r := Request{MaxCols: 40, MaxRows: 10, CellWidth: 8, CellHeight: 16, KittyID: 7}
+	r := Request{Rooms: []Room{{Rows: 10, Cols: 40}}, CellWidth: 8, CellHeight: 16, KittyID: 7}
 	r.Backend = Vim
 	res, err := Prepare(pngOf(800, 600), r, dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if res.Width != 213 || res.Height != 160 || res.Cols != 27 || res.Rows != 10 || res.Room != 0 {
+		t.Errorf("%+v", res)
 	}
 	if data, _ := os.ReadFile(res.File); len(data) != res.Width*res.Height*4 {
 		t.Errorf("RGBA of %dx%d: %d bytes", res.Width, res.Height, len(data))

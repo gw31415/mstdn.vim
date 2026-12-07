@@ -46,26 +46,26 @@ function! mstdn#preview#backend() abort
   return 'none'
 endfunction
 
-" The size of a cell in pixels.
+" The size of a cell in pixels: [width, height, measured (not a guess)].
 function! s:cell() abort
   let c = s:option('cell_pixels', [])
   if len(c) == 2
-    return c
+    return c + [v:true]
   endif
   if exists('*getcellpixels')
     let c = getcellpixels()
     if len(c) == 2 && c[0] > 0 && c[1] > 0
-      return c
+      return c + [v:true]
     endif
   endif
   if has('nvim')
     let c = luaeval('require("mstdn.cell").pixels()')
     if type(c) == v:t_list && len(c) == 2 && c[0] > 0 && c[1] > 0
-      return c
+      return c + [v:true]
     endif
   endif
   " A guess.  g:mstdn#cell_pixels sets it.
-  return [8, 16]
+  return [8, 16, v:false]
 endfunction
 
 function! mstdn#preview#is_open() abort
@@ -269,44 +269,71 @@ endfunction
 
 " --- Images ---
 
-" The room for an image: [line, col, rows, cols] (line and col of the
-" border; rows and cols inside it), below the text or at its right.
-function! s:room() abort
-  let [line, col, height, width] = s:outer(s:p.text)
-  " (Above the status line.)
-  let bottom = &lines - &cmdheight - 1
-  let maxcols = s:option('image_max_cols', 60)
-  let maxrows = s:option('image_max_rows', 20)
-  " Below the text.
-  let r = [line + height, col, min([maxrows, bottom - (line + height) + 1 - 2]),
-        \ min([maxcols, &columns - col + 1 - 2])]
-  if r[2] >= 6 && r[3] >= 10
-    return r
+" The free areas of the screen around the text, for the image: below and
+" above it (the width of the screen), at its right and left (the height of
+" the screen), but not on the line of the cursor.  Each is #{kind, line,
+" col, height, width} (with the border, 1-based).
+function! s:rooms() abort
+  let [tl, tc, th, tw] = s:outer(s:p.text)
+  let top = &showtabline == 2 || (&showtabline == 1 && tabpagenr('$') > 1) ? 2 : 1
+  " (Above the status line and the command line.)
+  let bottom = &lines - &cmdheight - (&laststatus > 0 ? 1 : 0)
+  let cur = screenrow()
+  let rooms = []
+  " Below and above the text.
+  let first = tl + th
+  if cur >= first
+    let first = cur + 1
   endif
-  " At the right of the text.
-  let r = [line, col + width, min([maxrows, bottom - line + 1 - 2]),
-        \ min([maxcols, &columns - (col + width) + 1 - 2])]
-  if r[2] >= 4 && r[3] >= 10
-    return r
+  call add(rooms, #{kind: 'below', line: first, col: 1, height: bottom - first + 1, width: &columns})
+  let last = tl - 1
+  if cur <= last
+    let last = cur - 1
   endif
-  " Above the text.
-  let r = [1, col, min([maxrows, line - 1 - 2]), min([maxcols, &columns - col + 1 - 2])]
-  return r[2] >= 4 && r[3] >= 10 ? r : []
+  call add(rooms, #{kind: 'above', line: top, col: 1, height: last - top + 1, width: &columns})
+  " At the right and the left of the text.
+  call add(rooms, #{kind: 'right', line: top, col: tc + tw, height: bottom - top + 1, width: &columns - (tc + tw) + 1})
+  call add(rooms, #{kind: 'left', line: top, col: 1, height: bottom - top + 1, width: tc - 1})
+  return rooms
+endfunction
+
+" The position (with the border) of an image of {rows} x {cols} cells in
+" the room {r}: next to the text.
+function! s:place(r, rows, cols) abort
+  let [tl, tc, _, _] = s:outer(s:p.text)
+  let [h, w] = [a:rows + 2, a:cols + 2]
+  if a:r.kind ==# 'below' || a:r.kind ==# 'above'
+    let line = a:r.kind ==# 'below' ? a:r.line : a:r.line + a:r.height - h
+    return [line, max([1, min([tc, &columns - w + 1])])]
+  endif
+  let col = a:r.kind ==# 'right' ? a:r.col : a:r.col + a:r.width - w
+  return [max([a:r.line, min([tl, a:r.line + a:r.height - h])]), col]
 endfunction
 
 function! mstdn#preview#show_image(n) abort
   let s:p.index = a:n
-  let room = s:room()
-  if empty(room)
-    return
-  endif
-  let s:p.room = room
+  let maxcols = s:option('image_max_cols', 0)
+  let maxrows = s:option('image_max_rows', 0)
+  let s:p.rooms = s:rooms()
+  let rooms = []
+  for r in s:p.rooms
+    let rows = r.height - 2
+    let cols = r.width - 2
+    if maxrows > 0
+      let rows = min([rows, maxrows])
+    endif
+    if maxcols > 0
+      let cols = min([cols, maxcols])
+    endif
+    " (Too small to see anything: none.)
+    call add(rooms, rows >= 3 && cols >= 6 ? #{rows: rows, cols: cols} : #{rows: 0, cols: 0})
+  endfor
   let s:token += 1
   let s:p.token = s:token
   let cell = s:cell()
   let s:kitty_id += 1
-  let req = #{backend: s:p.backend, maxCols: room[3], maxRows: room[2],
-        \ cellWidth: cell[0], cellHeight: cell[1], kittyId: s:kitty_id}
+  let req = #{backend: s:p.backend, rooms: rooms,
+        \ cellWidth: cell[0], cellHeight: cell[1], exact: cell[2], kittyId: s:kitty_id}
   call goda_mstdn#notify('image', s:p.bufnr, s:p.id, a:n, req, s:token)
 endfunction
 
@@ -324,7 +351,7 @@ function! mstdn#preview#_image(token, res) abort
   endif
   try
     call s:close_image(s:p)
-    let [line, col, _, _] = s:p.room
+    let [line, col] = s:place(s:p.rooms[a:res.room], a:res.rows, a:res.cols)
     let title = s:p.media > 1 ? printf(' %d/%d ', s:p.index, s:p.media) : ''
     if s:p.backend ==# 'vim'
       let s:p.image = popup_create('', #{

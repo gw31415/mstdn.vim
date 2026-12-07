@@ -44,15 +44,33 @@ type Media struct {
 	URL         string
 	PreviewURL  string
 	Description string
+	// The sizes in pixels of the original (URL) and of the preview
+	// (PreviewURL), when the server tells them (meta); else 0.
+	Width, Height               int
+	PreviewWidth, PreviewHeight int
 }
 
-// ImageURL is the URL of the image to show of the media: the image itself,
-// or the preview of a video.
-func (m Media) ImageURL() string {
-	if m.Type == "image" && m.URL != "" {
-		return m.URL
+// ImageURL is the URL of the image to show of the media, to show it with
+// needW x needH pixels: the preview when it has them (or the media is not
+// an image: the preview of a video), else the image itself.
+func (m Media) ImageURL(needW, needH int) string {
+	if m.Type != "image" || m.URL == "" {
+		return m.PreviewURL
 	}
-	return m.PreviewURL
+	// (A few pixels short do not show.)
+	if m.PreviewURL != "" && m.PreviewWidth*20 >= needW*19 && m.PreviewHeight*20 >= needH*19 {
+		return m.PreviewURL
+	}
+	return m.URL
+}
+
+// Size is the size of the image to lay out: the original, else the
+// preview (the same shape); 0 when the server does not tell.
+func (m Media) Size() (w, h int) {
+	if m.Width > 0 && m.Height > 0 {
+		return m.Width, m.Height
+	}
+	return m.PreviewWidth, m.PreviewHeight
 }
 
 // Target is the status the user acts on: the status reblogged of a boost,
@@ -146,10 +164,19 @@ func ParseStatus(v any) (*Status, error) {
 	if media, ok := m["media_attachments"].([]any); ok {
 		for _, x := range media {
 			if a, ok := x.(map[string]any); ok {
-				s.Media = append(s.Media, Media{
+				md := Media{
 					Type: str(a["type"]), URL: str(a["url"]),
 					PreviewURL: str(a["preview_url"]), Description: str(a["description"]),
-				})
+				}
+				if meta, ok := a["meta"].(map[string]any); ok {
+					if o, ok := meta["original"].(map[string]any); ok {
+						md.Width, md.Height = num(o["width"]), num(o["height"])
+					}
+					if sm, ok := meta["small"].(map[string]any); ok {
+						md.PreviewWidth, md.PreviewHeight = num(sm["width"]), num(sm["height"])
+					}
+				}
+				s.Media = append(s.Media, md)
 			}
 		}
 	}

@@ -36,7 +36,8 @@ type Server struct {
 	favourited map[int]bool
 	reblogged  map[int]bool
 	rich       bool
-	// Requests are the requests other than GET: "METHOD path body".
+	// Requests are the requests other than GET ("METHOD path body"), and
+	// those of the media ("GET path").
 	Requests []string
 	streams  []*websocket.Conn
 	// Subscribed are the subscribe messages received.
@@ -134,10 +135,16 @@ func (s *Server) enrich(id int, st map[string]any) {
 	if id%5 == 3 {
 		var media []any
 		for k := 1; k <= 1+id%3; k++ {
+			wd, ht := mediaSize(k, false)
+			sw, sh := mediaSize(k, true)
 			media = append(media, map[string]any{
 				"type": "image", "url": fmt.Sprintf("%s/media/%d-%d.png", s.URL, id, k),
-				"preview_url": fmt.Sprintf("%s/media/%d-%d.png", s.URL, id, k),
+				"preview_url": fmt.Sprintf("%s/media/%d-%d-small.png", s.URL, id, k),
 				"description": fmt.Sprintf("画像 %d", k),
+				"meta": map[string]any{
+					"original": map[string]any{"width": float64(wd), "height": float64(ht)},
+					"small":    map[string]any{"width": float64(sw), "height": float64(sh)},
+				},
 			})
 		}
 		st["media_attachments"] = media
@@ -162,14 +169,27 @@ func (s *Server) enrich(id int, st map[string]any) {
 	}
 }
 
-// media is an image: a gradient of the size in its name, id-k.png.
+// mediaSize is the size of the k-th image of a status (or of its preview).
+func mediaSize(k int, small bool) (w, h int) {
+	w, h = 800, 600
+	if k%2 == 0 {
+		w, h = 600, 900
+	}
+	if small {
+		w, h = w/2, h/2
+	}
+	return w, h
+}
+
+// media is an image: a gradient, id-k.png (or its preview id-k-small.png).
 func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	var id, k int
-	fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/media/"), "%d-%d.png", &id, &k)
-	wd, ht := 800, 600
-	if k%2 == 0 {
-		wd, ht = 600, 900
-	}
+	name := strings.TrimPrefix(r.URL.Path, "/media/")
+	fmt.Sscanf(name, "%d-%d", &id, &k)
+	wd, ht := mediaSize(k, strings.HasSuffix(name, "-small.png"))
+	s.mu.Lock()
+	s.Requests = append(s.Requests, "GET "+r.URL.Path)
+	s.mu.Unlock()
 	img := image.NewNRGBA(image.Rect(0, 0, wd, ht))
 	for y := 0; y < ht; y++ {
 		for x := 0; x < wd; x++ {

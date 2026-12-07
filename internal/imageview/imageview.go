@@ -36,14 +36,22 @@ const (
 // Request is what the editor asks for.
 type Request struct {
 	Backend string `json:"backend"`
-	// The room: at most MaxCols x MaxRows cells of CellWidth x CellHeight
-	// pixels.
-	MaxCols    int `json:"maxCols"`
-	MaxRows    int `json:"maxRows"`
-	CellWidth  int `json:"cellWidth"`
-	CellHeight int `json:"cellHeight"`
+	// Rooms are the places the image may take, in cells (inside the
+	// border); the image takes the one where it is the largest.
+	Rooms []Room `json:"rooms"`
+	// The size of a cell in pixels. Exact: measured (the pixels of the
+	// screen), else a guess.
+	CellWidth  int  `json:"cellWidth"`
+	CellHeight int  `json:"cellHeight"`
+	Exact      bool `json:"exact"`
 	// KittyID is the image id of the kitty graphics protocol.
 	KittyID int `json:"kittyId"`
+}
+
+// Room is a free area of the screen.
+type Room struct {
+	Rows int `json:"rows"`
+	Cols int `json:"cols"`
 }
 
 // Result is the image prepared, in File.
@@ -53,23 +61,61 @@ type Result struct {
 	Height int    `json:"height"`
 	Cols   int    `json:"cols"` // cells
 	Rows   int    `json:"rows"`
+	Room   int    `json:"room"` // index of Request.Rooms
 }
 
-// Fit returns the size of an image of w x h pixels scaled down to fit the
-// room of r, and the cells it takes.
-func Fit(w, h int, r Request) (pw, ph, cols, rows int) {
+// MaxScale is how much an image is enlarged at most, to fill its room: a
+// small image is not blown up into blocks.
+const MaxScale = 3
+
+// Layout is where and how large an image is shown.
+type Layout struct {
+	Room       int // index of Request.Rooms; -1: none fits
+	Cols, Rows int // cells taken
+	// The pixels on the screen, and the pixels to send: twice those of
+	// the screen for a cell size guessed (a Retina display has more).
+	ScreenW, ScreenH int
+	NeedW, NeedH     int
+}
+
+// Plan lays out an image of w x h pixels: in the room where it is the
+// largest, as large as the room lets it (at most MaxScale times), its
+// shape kept.
+func Plan(w, h int, r Request) Layout {
+	best := Layout{Room: -1}
 	cw, ch := max(r.CellWidth, 1), max(r.CellHeight, 1)
-	boxW, boxH := max(r.MaxCols, 1)*cw, max(r.MaxRows, 1)*ch
-	pw, ph = w, h
-	if pw > boxW {
-		pw, ph = boxW, max(1, h*boxW/w)
+	if w <= 0 || h <= 0 {
+		return best
 	}
-	if ph > boxH {
-		pw, ph = max(1, w*boxH/h), boxH
+	for i, room := range r.Rooms {
+		if room.Cols < 1 || room.Rows < 1 {
+			continue
+		}
+		boxW, boxH := room.Cols*cw, room.Rows*ch
+		// The scale that fills the box, as a fraction num/den.
+		num, den := boxW, w
+		if boxH*w < boxW*h {
+			num, den = boxH, h
+		}
+		if num > MaxScale*den {
+			num, den = MaxScale, 1
+		}
+		sw, sh := max(1, w*num/den), max(1, h*num/den)
+		if sw*sh <= best.ScreenW*best.ScreenH {
+			continue
+		}
+		best = Layout{Room: i, ScreenW: sw, ScreenH: sh,
+			Cols: min(room.Cols, (sw+cw-1)/cw), Rows: min(room.Rows, (sh+ch-1)/ch)}
 	}
-	cols = min(max(1, (pw+cw-1)/cw), max(r.MaxCols, 1))
-	rows = min(max(1, (ph+ch-1)/ch), max(r.MaxRows, 1))
-	return pw, ph, cols, rows
+	if best.Room < 0 {
+		return best
+	}
+	k := 2
+	if r.Exact || r.Backend == Vim {
+		k = 1 // (Vim shows the pixels as they are.)
+	}
+	best.NeedW, best.NeedH = best.ScreenW*k, best.ScreenH*k
+	return best
 }
 
 // MaxPixels is the most pixels of an image decoded.
@@ -102,13 +148,15 @@ func Prepare(data []byte, r Request, dir string) (Result, error) {
 	if b.Dx() == 0 || b.Dy() == 0 {
 		return Result{}, errors.New("empty image")
 	}
-	pw, ph, cols, rows := Fit(b.Dx(), b.Dy(), r)
-	if r.Backend != Vim {
-		// The terminal scales it to the cells: twice the pixels guessed
-		// (the cells may be larger, as on a Retina display), at most
-		// those of the image.
-		pw, ph, _, _ = Fit(b.Dx(), b.Dy(), Request{MaxCols: cols, MaxRows: rows,
-			CellWidth: 2 * max(r.CellWidth, 1), CellHeight: 2 * max(r.CellHeight, 1)})
+	l := Plan(b.Dx(), b.Dy(), r)
+	if l.Room < 0 {
+		return Result{}, errors.New("no room for the image")
+	}
+	cols, rows := l.Cols, l.Rows
+	pw, ph := l.NeedW, l.NeedH
+	if r.Backend != Vim && pw > b.Dx() {
+		// The terminal enlarges it: no more pixels than the image has.
+		pw, ph = b.Dx(), b.Dy()
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, pw, ph))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
@@ -137,7 +185,7 @@ func Prepare(data []byte, r Request, dir string) (Result, error) {
 	if _, err := f.Write(out); err != nil {
 		return Result{}, err
 	}
-	return Result{File: filepath.ToSlash(f.Name()), Width: pw, Height: ph, Cols: cols, Rows: rows}, nil
+	return Result{File: filepath.ToSlash(f.Name()), Width: pw, Height: ph, Cols: cols, Rows: rows, Room: l.Room}, nil
 }
 
 // KittySequence is the escape sequences that put the PNG at the cursor,

@@ -88,3 +88,27 @@ func TestStore(t *testing.T) {
 		t.Fatal("still there")
 	}
 }
+
+func TestImageURL(t *testing.T) {
+	m := Media{Type: "image", URL: "full", PreviewURL: "small", Width: 1600, Height: 1200, PreviewWidth: 640, PreviewHeight: 480}
+	if u := m.ImageURL(600, 450); u != "small" {
+		t.Error(u)
+	}
+	if u := m.ImageURL(1200, 900); u != "full" {
+		t.Error(u)
+	}
+	if w, h := m.Size(); w != 1600 || h != 1200 {
+		t.Error(w, h)
+	}
+	m.PreviewWidth, m.PreviewHeight = 0, 0 // (no meta)
+	if u := m.ImageURL(10, 10); u != "full" {
+		t.Error(u)
+	}
+	if u := (Media{Type: "video", URL: "mp4", PreviewURL: "small"}).ImageURL(1<<30, 1<<30); u != "small" {
+		t.Error(u)
+	}
+	st, err := ParseStatusJSON([]byte(`{"id":"1","created_at":"2026-12-07T00:00:00Z","account":{},"media_attachments":[{"type":"image","url":"u","preview_url":"p","meta":{"original":{"width":1600,"height":1200},"small":{"width":640,"height":480}}}]}`))
+	if err != nil || len(st.Media) != 1 || st.Media[0].Width != 1600 || st.Media[0].PreviewHeight != 480 {
+		t.Fatalf("%+v %v", st, err)
+	}
+}

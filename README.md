@@ -122,8 +122,8 @@ call mstdn#request#post('alice@mstdn.jp', #{status: 'look', media_ids: [id]})
 | ------------------------- | -------- | ------------------------------------------------ |
 | `g:mstdn#image_backend`   | `'auto'` | `'vim'`, `'nvim'`, `'kitty'` or `'none'`          |
 | `g:mstdn#cell_pixels`     | auto     | the size of a cell in pixels, `[width, height]` (from the terminal) |
-| `g:mstdn#image_max_cols`  | `60`     | the most columns an image takes                  |
-| `g:mstdn#image_max_rows`  | `20`     | the most lines an image takes                    |
+| `g:mstdn#image_max_cols`  | `0`      | the most columns an image takes (0: no limit)    |
+| `g:mstdn#image_max_rows`  | `0`      | the most lines an image takes (0: no limit)      |
 | `g:mstdn#popup_width`     | `78`     | the width of the popup                           |
 | `g:mstdn_no_default_mappings` | `0`  | no default mappings                              |
 

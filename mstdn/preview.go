@@ -7,6 +7,7 @@ import (
 
 	"github.com/Shougo/goda.vim/sdk"
 
+	"github.com/gw31415/mstdn.vim/internal/api"
 	"github.com/gw31415/mstdn.vim/internal/imageview"
 	"github.com/gw31415/mstdn.vim/internal/timeline"
 )
@@ -48,21 +49,31 @@ func (p *Plugin) image(ctx context.Context, params []any) (any, error) {
 	}
 	m := t.Media[n-1]
 	p.background(func() error {
-		res, err := p.prepare(m.ImageURL(), req)
+		res, err := p.prepare(m, req)
 		if err != nil {
 			p.notify("mstdn#preview#_error", token, err.Error())
 			return nil
 		}
 		p.notify("mstdn#preview#_image", token, map[string]any{
 			"file": res.File, "width": int64(res.Width), "height": int64(res.Height),
-			"cols": int64(res.Cols), "rows": int64(res.Rows),
+			"cols": int64(res.Cols), "rows": int64(res.Rows), "room": int64(res.Room),
 		})
 		return nil
 	})
 	return nil, nil
 }
 
-func (p *Plugin) prepare(url string, req imageview.Request) (imageview.Result, error) {
+// prepare lays out the media m, downloads what that takes (the preview,
+// if it has the pixels the screen shows) and prepares it.
+func (p *Plugin) prepare(m api.Media, req imageview.Request) (imageview.Result, error) {
+	var url string
+	if w, h := m.Size(); w > 0 && h > 0 {
+		l := imageview.Plan(w, h, req)
+		url = m.ImageURL(l.NeedW, l.NeedH)
+	} else {
+		// The size unknown: the image itself.
+		url = m.ImageURL(1<<30, 1<<30)
+	}
 	if url == "" {
 		return imageview.Result{}, fmt.Errorf("the media has no image")
 	}
