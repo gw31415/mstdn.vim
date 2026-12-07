@@ -35,29 +35,99 @@ func ids(t *Timeline) string {
 	return strings.Join(s, " ")
 }
 
+func sts(ids ...int) []*api.Status {
+	var ss []*api.Status
+	for _, id := range ids {
+		ss = append(ss, st(id, fmt.Sprint("s", id)))
+	}
+	return ss
+}
+
 func TestTimeline(t *testing.T) {
 	var tl Timeline
+	// The first page: LOAD MORE goes below it (the older ones).
 	lm := tl.AddLoadMore()
-	tl.Add([]*api.Status{st(1, "a"), st(3, "c"), st(2, "b")})
+	tl.Fill(lm, []*api.Status{st(1, "a"), st(3, "c"), st(2, "b")})
 	if got := ids(&tl); got != "3 2 1 LM" {
 		t.Fatalf("%q", got)
 	}
 	if n, o, _ := tl.Around(lm); n.ID != "1" || o != nil {
 		t.Fatalf("Around: %v %v", n, o)
 	}
+	// Reconnected: the latest page does not reach 3: a gap.
 	lm2 := tl.AddLoadMore()
-	tl.Add([]*api.Status{st(5, "e"), st(4, "d"), st(3, "C")})
-	if got := ids(&tl); got != "5 4 LM 3 2 1 LM" {
+	if got := ids(&tl); got != "LM 3 2 1 LM" {
 		t.Fatalf("%q", got)
 	}
-	if tl.Items[3].Status.Content != "<p>C</p>" {
-		t.Errorf("not replaced: %v", tl.Items[3].Status.Content)
+	tl.Fill(lm2, []*api.Status{st(7, "g"), st(6, "f")})
+	if got := ids(&tl); got != "7 6 LM 3 2 1 LM" {
+		t.Fatalf("%q", got)
+	}
+	// The gap filled up to 3 (replaced): it goes.
+	tl.Fill(lm2, []*api.Status{st(5, "e"), st(4, "d"), st(3, "C")})
+	if got := ids(&tl); got != "7 6 5 4 3 2 1 LM" {
+		t.Fatalf("%q", got)
+	}
+	if tl.Items[4].Status.Content != "<p>C</p>" {
+		t.Errorf("not replaced: %v", tl.Items[4].Status.Content)
 	}
 	if tl.Update(st(9, "x")) {
 		t.Fatal("Update inserted")
 	}
-	tl.Delete(lm2)
-	if got := ids(&tl); got != "5 4 3 2 1 LM" {
+	// No more older ones: it goes.
+	tl.Fill(lm, nil)
+	if got := ids(&tl); got != "7 6 5 4 3 2 1" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A LOAD MORE stays where it is put, whatever comes and goes around it.
+func TestLoadMoreStays(t *testing.T) {
+	var tl Timeline
+	// From the cache: the older ones below.
+	tl.Add(sts(10, 9, 8))
+	tl.AddOlder()
+	top := tl.AddLoadMore()
+	if got := ids(&tl); got != "LM 10 9 8 LM" {
+		t.Fatalf("%q", got)
+	}
+	// A status of the stream while the latest come: above it.
+	tl.Add(sts(20))
+	if got := ids(&tl); got != "20 LM 10 9 8 LM" {
+		t.Fatalf("%q", got)
+	}
+	tl.Fill(top, sts(20, 19, 18))
+	if got := ids(&tl); got != "20 19 18 LM 10 9 8 LM" {
+		t.Fatalf("%q", got)
+	}
+	// The older ones, at the bottom: LOAD MORE stays the last.
+	_, _, _ = tl.Around(tl.Items[len(tl.Items)-1].ID)
+	bottom := tl.Items[len(tl.Items)-1].ID
+	tl.Fill(bottom, sts(7, 6))
+	if got := ids(&tl); got != "20 19 18 LM 10 9 8 7 6 LM" {
+		t.Fatalf("%q", got)
+	}
+	// The status above a LOAD MORE deleted: it goes below the one above.
+	tl.Delete("18")
+	if got := ids(&tl); got != "20 19 LM 10 9 8 7 6 LM" {
+		t.Fatalf("%q", got)
+	}
+	tl.Delete("6")
+	if got := ids(&tl); got != "20 19 LM 10 9 8 7 LM" {
+		t.Fatalf("%q", got)
+	}
+	// All the statuses between two LOAD MOREs deleted: one is left.
+	for _, id := range []string{"10", "9", "8", "7"} {
+		tl.Delete(id)
+	}
+	if got := ids(&tl); got != "20 19 LM" {
+		t.Fatalf("%q", got)
+	}
+	// Too many: the oldest go, behind a LOAD MORE.
+	MaxItems = 3
+	defer func() { MaxItems = 1000 }()
+	tl.Add(sts(21, 22))
+	if got := ids(&tl); got != "22 21 20 LM" {
 		t.Fatalf("%q", got)
 	}
 }
@@ -126,8 +196,10 @@ func TestViewSync(t *testing.T) {
 	var v View
 	var buf []string
 	next := 1
-	for round := 0; round < 300; round++ {
-		switch r.Intn(5) {
+	MaxItems = 60 // (the oldest go too)
+	defer func() { MaxItems = 1000 }()
+	for round := 0; round < 2000; round++ {
+		switch r.Intn(7) {
 		case 0, 1:
 			var add []*api.Status
 			for range r.Intn(4) + 1 {
@@ -151,6 +223,24 @@ func TestViewSync(t *testing.T) {
 			}
 		case 4:
 			tl.AddLoadMore()
+		case 5:
+			tl.AddOlder()
+		case 6:
+			for _, it := range tl.Items {
+				if it.LoadMore {
+					var add []*api.Status
+					for range r.Intn(3) {
+						add = append(add, st(r.Intn(next+1), "f"))
+					}
+					tl.Fill(it.ID, add)
+					break
+				}
+			}
+		}
+		for i := 1; i < len(tl.Items); i++ {
+			if tl.Items[i-1].LoadMore && tl.Items[i].LoadMore {
+				t.Fatalf("round %d: two LOAD MOREs: %s", round, ids(&tl))
+			}
 		}
 		ops := v.Sync(&tl)
 		if round > 0 && len(ops) == 1 && ops[0].Op == "reset" {

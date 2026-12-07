@@ -16,7 +16,7 @@ syntax match MstdnMention /\%(^.\{11} @\S\+\s.*\)\@<=\%(^\|[^[:alnum:]_/↻]\)\z
 syntax match MstdnHashtag /\%(^\|[^[:alnum:]_&/]\)\zs#[^[:space:][:punct:]]\+\%([_][^[:space:][:punct:]]\+\)*/
 syntax match MstdnURL /https\?:\/\/[^[:space:]<>"]\+/
 
-highlight default link MstdnLoadMore PmenuSel
+highlight default link MstdnLoadMore Folded
 highlight default link MstdnPlaceholder Comment
 highlight default link MstdnTime Comment
 highlight default link MstdnAuthor Identifier

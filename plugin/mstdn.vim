@@ -7,6 +7,8 @@ function! s:highlight() abort
   " (Links: the colors follow the colorscheme, light or dark.)
   execute 'highlight default link MstdnFavourited' (hlexists('DiagnosticWarn') ? 'DiagnosticWarn' : 'WarningMsg')
   execute 'highlight default link MstdnBoosted' (hlexists('DiagnosticOk') ? 'DiagnosticOk' : 'MoreMsg')
+  " A LOAD MORE is like a closed fold: statuses not shown there.
+  highlight default link MstdnLoadMoreLine Folded
   " The colors of the floating windows of the user.
   execute 'highlight default link MstdnPopup' (hlexists('NormalFloat') ? 'NormalFloat' : 'Pmenu')
   execute 'highlight default link MstdnPopupBorder' (hlexists('FloatBorder') ? 'FloatBorder' : 'Pmenu')

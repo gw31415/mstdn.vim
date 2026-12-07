@@ -97,10 +97,17 @@ the statuses will be: >
 While a timeline has no statuses yet, that line is at the center of its
 window.
 
+A LOAD MORE is a band across the window, like a closed fold
+(MstdnLoadMoreLine): the statuses there are not shown yet. It stays where
+it is, between the statuses it came between, whatever comes above it, until
+its statuses are all loaded; when they are many, a part of them comes and
+the LOAD MORE stays below that part. After <CR> on it, the cursor goes to
+the first of the statuses loaded there (the newest).
+
 A timeline opened again shows at once the statuses it showed last (kept in
 the cache, |mstdn-cache|; all of them, whatever the size of the window),
-with "loading" above them while the latest come; they replace those of the cache, and the LOAD MORE goes when they
-reach them.
+with "loading" above them while the latest come; they replace those of
+the cache, and the LOAD MORE goes when they reach them.
 
 The window bar (Neovim) or the status line (Vim, when the window has none
 of its own) shows the timeline and its state (|mstdn#timeline#state()|):
@@ -399,11 +406,12 @@ MstdnBoosted		the sign of a boost
 MstdnPopupTitle		the keys on the border of the popup
 MstdnPopup		the popup (NormalFloat, or Pmenu, by default)
 MstdnPopupBorder	its border (FloatBorder, or Pmenu, by default)
+MstdnLoadMoreLine	the band of a LOAD MORE (Folded by default)
 
 They are links to the groups of the colorscheme: they follow it, light or
 dark. The lines of a timeline: MstdnTime, MstdnAuthor, MstdnBoostedBy,
 MstdnReply, MstdnMedia, MstdnEdited, MstdnCW, MstdnMention, MstdnHashtag,
-MstdnURL, MstdnLoadMore and MstdnPlaceholder (syntax/mstdn.vim).
+MstdnURL, MstdnLoadMore (Folded) and MstdnPlaceholder (syntax/mstdn.vim).
 
 ==============================================================================
 10. CACHE						*mstdn-cache*

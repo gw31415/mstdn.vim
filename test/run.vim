@@ -53,8 +53,9 @@ try
 
   " Favourite.
   call mstdn#timeline#toggle_favourite()
-  call s:wait('!empty(sign_getplaced(bufnr(), #{group: "mstdn"})[0].signs)', 'the sign')
-  call s:check(get(get(sign_getplaced(bufnr(), #{group: 'mstdn'})[0].signs, 0, {}), 'lnum', 0) == 6, 'the sign line')
+  let s:fav = 'filter(sign_getplaced(bufnr(), #{group: "mstdn"})[0].signs, {_, s -> s.name ==# "mstdn_fav"})'
+  call s:wait('!empty(' .. s:fav .. ')', 'the sign')
+  call s:check(get(get(eval(s:fav), 0, {}), 'lnum', 0) == 6, 'the sign line')
   call s:check(mstdn#timeline#status().favourited, 'favourited')
 
   " The popup, with an image (none: the statuses have no media).
@@ -82,6 +83,9 @@ try
   " LOAD MORE at the end, with <CR>.
   execute "normal \<CR>"
   call s:wait('line("$") == s:n + s:rows', 'LOAD MORE')
+  call s:check(line('.') == s:n, 'the cursor on the first status loaded: ' .. line('.'))
+  call s:check(getline('$') =~# 'LOAD MORE: older', 'LOAD MORE still last: ' .. getline('$'))
+  call s:check(get(get(sign_getplaced(bufnr(), #{group: 'mstdn', lnum: line('$')})[0].signs, 0, {}), 'name', '') ==# 'mstdn_loadmore', 'the band of LOAD MORE')
 
   " The buffer deleted.
   let s:bufnr = bufnr()

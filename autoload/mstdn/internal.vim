@@ -68,10 +68,21 @@ function! s:define_signs() abort
   if get(s:, 'signs_double', -1) == double
     return
   endif
+  " A LOAD MORE: a band across the window, as a closed fold (the statuses
+  " there are not shown).
+  call sign_define('mstdn_loadmore', #{linehl: 'MstdnLoadMoreLine'})
+  for [name, wide, ascii, hl] in [
+        \ ['mstdn_fav', '★', '*', 'MstdnFavourited'],
+        \ ['mstdn_boost', '↻', 'R', 'MstdnBoosted'],
+        \ ['mstdn_favboost', '★↻', '*R', 'MstdnFavourited']]
+    try
+      call sign_define(name, #{text: double ? ascii : wide, texthl: hl})
+    catch /^Vim\%((\a\+)\)\=:E239:/
+      " The text is too wide here (as with 'encoding' not UTF-8).
+      call sign_define(name, #{text: ascii, texthl: hl})
+    endtry
+  endfor
   let s:signs_double = double
-  call sign_define('mstdn_fav', #{text: double ? '*' : '★', texthl: 'MstdnFavourited'})
-  call sign_define('mstdn_boost', #{text: double ? 'R' : '↻', texthl: 'MstdnBoosted'})
-  call sign_define('mstdn_favboost', #{text: double ? '*R' : '★↻', texthl: 'MstdnFavourited'})
 endfunction
 
 " Change the lines of the timeline {bufnr} as {ops} say (see
@@ -101,6 +112,19 @@ function! s:apply(bufnr, ops, signs) abort
   let empty = getbufvar(a:bufnr, 'mstdn_empty', 1)
   " The ids of the items of the lines.
   let ids = getbufvar(a:bufnr, 'mstdn_ids', [])
+  " The windows whose cursor is on a LOAD MORE: once its statuses come, the
+  " cursor goes to the first of them.
+  let old = {}
+  for id in ids
+    let old[id] = 1
+  endfor
+  let on_lm = {}
+  for winid in win_findbuf(a:bufnr)
+    let id = get(ids, line('.', winid) - 1, '')
+    if id =~# '^loadmore-'
+      let on_lm[winid] = id
+    endif
+  endfor
   call setbufvar(a:bufnr, '&modifiable', 1)
   try
     for op in a:ops
@@ -139,6 +163,16 @@ function! s:apply(bufnr, ops, signs) abort
       call win_execute(winid, 'call cursor(1, 1)')
     endif
     call win_execute(winid, 'call winrestview(#{topline: 1})')
+  endfor
+  for [winid, id] in items(on_lm)
+    let pos = index(ids, id)
+    let first = pos
+    while first > 0 && !has_key(old, ids[first - 1])
+      let first -= 1
+    endwhile
+    if pos >= 0 && first < pos
+      call win_execute(str2nr(winid), printf('call cursor(%d, 1)', first + 1))
+    endif
   endfor
   call s:placeholder(a:bufnr)
   call s:center_alone(a:bufnr)

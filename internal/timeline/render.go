@@ -186,6 +186,9 @@ func Detail(s *api.Status, text, media bool) []string {
 // Marks are the signs of a line: "fav" (favourited), "boost" (boosted by
 // the user), "favboost" (both), or "".
 func Marks(it Item) string {
+	if it.LoadMore {
+		return "loadmore"
+	}
 	if it.Status == nil {
 		return ""
 	}

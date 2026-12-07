@@ -5,14 +5,15 @@ package timeline
 import (
 	"crypto/rand"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/gw31415/mstdn.vim/internal/api"
 )
 
-// Item is a line: a status, or a LOAD MORE where the statuses between
-// those around it were not fetched (the connection was lost).
+// Item is a line: a status, or a LOAD MORE where the statuses below the
+// one above it were not fetched (yet).
 type Item struct {
 	LoadMore  bool
 	Loading   bool   // a LOAD MORE being fetched
@@ -21,6 +22,9 @@ type Item struct {
 	CreatedAt time.Time
 	Status    *api.Status // nil for a LOAD MORE
 	line      string      // Line(), made once
+	// Of a LOAD MORE: the id of the status right above it, else of the
+	// one right below it (the latest come above it), else it is the top.
+	below, above string
 }
 
 func statusItem(s *api.Status) Item {
@@ -29,12 +33,8 @@ func statusItem(s *api.Status) Item {
 	return it
 }
 
-func loadMoreItem(createdAt time.Time) Item {
-	return Item{LoadMore: true, ID: newID(), CreatedAt: createdAt}
-}
-
-// MaxItems is how many items a timeline keeps: the oldest go, behind a LOAD
-// MORE.
+// MaxItems is how many statuses a timeline keeps: the oldest go, behind a
+// LOAD MORE.
 var MaxItems = 1000
 
 func newID() string {
@@ -43,14 +43,11 @@ func newID() string {
 	return fmt.Sprintf("loadmore-%x", b)
 }
 
-// before says whether a comes before b: newer first, a LOAD MORE before a
-// status of the same time, the greater id first.
+// before says whether the status a comes before b: newer first, the
+// greater id first.
 func before(a, b Item) bool {
 	if !a.CreatedAt.Equal(b.CreatedAt) {
 		return a.CreatedAt.After(b.CreatedAt)
-	}
-	if a.LoadMore != b.LoadMore {
-		return a.LoadMore
 	}
 	return idLess(b.ID, a.ID)
 }
@@ -63,9 +60,88 @@ func idLess(a, b string) bool {
 	return a < b
 }
 
-// Timeline is the items of a buffer, in order.
+// Timeline is the items of a buffer, in order (Items). The statuses are in
+// the order of their times; a LOAD MORE is not: it stays right below the
+// status it was put below (the statuses older than that one are those it
+// fetches), whatever comes.
 type Timeline struct {
-	Items []Item
+	Items []Item // the lines: made of statuses and lms
+
+	statuses []Item // newest first
+	lms      []Item
+}
+
+// layout makes Items of the statuses and the LOAD MOREs.
+func (t *Timeline) layout() {
+	at := make(map[string][]Item, len(t.lms))
+	over := make(map[string][]Item, len(t.lms))
+	var top []Item
+	for _, lm := range t.lms {
+		switch {
+		case lm.below != "":
+			at[lm.below] = append(at[lm.below], lm)
+		case lm.above != "":
+			over[lm.above] = append(over[lm.above], lm)
+		default:
+			top = append(top, lm)
+		}
+	}
+	items := make([]Item, 0, len(t.statuses)+len(t.lms))
+	items = append(items, top...)
+	for _, s := range t.statuses {
+		items = append(items, over[s.ID]...)
+		items = append(items, s)
+		items = append(items, at[s.ID]...)
+	}
+	// (None is left: each LOAD MORE is below a status it has, see
+	// t.anchor.)
+	t.Items = items
+}
+
+// anchor keeps the LOAD MOREs right: below a status that is there (that of
+// a status gone: the status above it), one at a place, and never two in a
+// row (with no status between, one is enough: the one being fetched, else
+// the upper one).
+func (t *Timeline) anchor(gone map[string][2]string) {
+	has := make(map[string]bool, len(t.statuses))
+	for _, s := range t.statuses {
+		has[s.ID] = true
+	}
+	for i := range t.lms {
+		lm := &t.lms[i]
+		if lm.below != "" && !has[lm.below] {
+			// (Below the status above the one gone.)
+			lm.below = gone[lm.below][0]
+		}
+		if lm.above != "" && !has[lm.above] {
+			// (Above the status below the one gone, else below the one
+			// above it.)
+			g := gone[lm.above]
+			lm.above = g[1]
+			if lm.above == "" {
+				lm.below = g[0]
+			}
+		}
+	}
+	t.layout()
+	drop := map[string]bool{}
+	var prev *Item // the item kept last
+	for i := range t.Items {
+		it := &t.Items[i]
+		if prev != nil && prev.LoadMore && it.LoadMore {
+			if it.Loading && !prev.Loading {
+				drop[prev.ID] = true
+			} else {
+				drop[it.ID] = true
+				continue
+			}
+		}
+		prev = it
+	}
+	if len(drop) > 0 {
+		t.lms = slices.DeleteFunc(t.lms, func(lm Item) bool { return drop[lm.ID] })
+		t.layout()
+	}
 }
 
 // Find returns the item id (a status, a LOAD MORE), or a status whose
@@ -94,107 +170,206 @@ func (t *Timeline) Index(id string) int {
 	return -1
 }
 
+func (t *Timeline) lm(id string) *Item {
+	for i := range t.lms {
+		if t.lms[i].ID == id {
+			return &t.lms[i]
+		}
+	}
+	return nil
+}
+
 // Add inserts the statuses at their places, or replaces those it has.
 func (t *Timeline) Add(statuses []*api.Status) {
 	byID := make(map[string]*api.Status, len(statuses))
 	for _, s := range statuses {
 		byID[s.ID] = s
 	}
-	for i, it := range t.Items {
-		if s, ok := byID[it.ID]; ok && !it.LoadMore {
-			t.Items[i] = statusItem(s)
+	for i, it := range t.statuses {
+		if s, ok := byID[it.ID]; ok {
+			t.statuses[i] = statusItem(s)
 			delete(byID, it.ID)
 		}
 	}
 	added := false
 	for _, s := range statuses {
 		if _, ok := byID[s.ID]; ok {
-			t.Items = append(t.Items, statusItem(s))
+			t.statuses = append(t.statuses, statusItem(s))
 			delete(byID, s.ID)
 			added = true
 		}
 	}
 	if added {
-		sort.SliceStable(t.Items, func(i, j int) bool { return before(t.Items[i], t.Items[j]) })
+		sort.SliceStable(t.statuses, func(i, j int) bool { return before(t.statuses[i], t.statuses[j]) })
 	}
-	if len(t.Items) > MaxItems {
-		t.Items = t.Items[:MaxItems-1]
-		if last := t.Items[len(t.Items)-1]; !last.LoadMore {
-			t.Items = append(t.Items, loadMoreItem(last.CreatedAt.Add(-time.Nanosecond)))
+	gone := map[string][2]string{}
+	if len(t.statuses) > MaxItems {
+		// The oldest go: a LOAD MORE below the last one fetches them again.
+		last := t.statuses[MaxItems-1].ID
+		for _, s := range t.statuses[MaxItems:] {
+			gone[s.ID] = [2]string{last, ""}
 		}
+		t.statuses = t.statuses[:MaxItems]
+		t.addBelow(last)
+	}
+	t.anchor(gone)
+}
+
+// addBelow puts a LOAD MORE below the status id, unless there is one.
+func (t *Timeline) addBelow(id string) string {
+	for _, lm := range t.lms {
+		if lm.below == id {
+			return lm.ID
+		}
+	}
+	lm := Item{LoadMore: true, ID: newID(), below: id}
+	t.lms = append(t.lms, lm)
+	return lm.ID
+}
+
+// AddLoadMore puts a LOAD MORE at the top, unless there is one, and returns
+// its id: it fetches the latest statuses, which come above it (and so do
+// those of the stream meanwhile).
+func (t *Timeline) AddLoadMore() string {
+	if len(t.Items) > 0 && t.Items[0].LoadMore {
+		return t.Items[0].ID
+	}
+	lm := Item{LoadMore: true, ID: newID()}
+	if len(t.statuses) > 0 {
+		lm.above = t.statuses[0].ID
+	}
+	t.lms = append(t.lms, lm)
+	t.anchor(nil)
+	return lm.ID
+}
+
+// AddOlder puts a LOAD MORE at the bottom, unless there is one: it fetches
+// the statuses older than those shown.
+func (t *Timeline) AddOlder() {
+	if len(t.statuses) == 0 {
+		return
+	}
+	t.addBelow(t.statuses[len(t.statuses)-1].ID)
+	t.anchor(nil)
+}
+
+// Fill puts the statuses fetched for the LOAD MORE id (those older than
+// the status above it), and moves it below them; it goes once they reach
+// the status below it, or none came (there are no more).
+func (t *Timeline) Fill(id string, statuses []*api.Status) {
+	lm := t.lm(id)
+	if lm == nil {
+		t.Add(statuses)
+		return
+	}
+	i := t.Index(id)
+	var older *Item
+	if i >= 0 && i+1 < len(t.Items) && !t.Items[i+1].LoadMore {
+		o := t.Items[i+1]
+		older = &o
+	}
+	t.Add(statuses)
+	if len(statuses) == 0 {
+		t.Delete(id)
+		return
+	}
+	oldest := statusItem(statuses[0])
+	for _, s := range statuses[1:] {
+		if it := statusItem(s); before(oldest, it) {
+			oldest = it
+		}
+	}
+	if older != nil && !before(oldest, *older) {
+		// (They reached it.)
+		t.Delete(id)
+		return
+	}
+	if lm = t.lm(id); lm != nil {
+		lm.below, lm.above = oldest.ID, ""
+	}
+	t.anchor(nil)
+}
+
+func (t *Timeline) setLM(id string, fn func(*Item)) {
+	if lm := t.lm(id); lm != nil {
+		fn(lm)
+		t.layout()
 	}
 }
 
 // SetLoading says whether the LOAD MORE id is being fetched.
 func (t *Timeline) SetLoading(id string, loading bool) {
-	if i := t.Index(id); i >= 0 && t.Items[i].LoadMore {
-		t.Items[i].Loading = loading
-		t.Items[i].Progress = ""
-	}
+	t.setLM(id, func(lm *Item) { lm.Loading, lm.Progress = loading, "" })
 }
 
 // SetProgress shows how much of the LOAD MORE id came: done of total
 // bytes (total < 0: not known).
 func (t *Timeline) SetProgress(id string, done, total int64) {
-	if i := t.Index(id); i >= 0 && t.Items[i].Loading {
-		t.Items[i].Progress = Bar(done, total)
-	}
+	t.setLM(id, func(lm *Item) {
+		if lm.Loading {
+			lm.Progress = Bar(done, total)
+		}
+	})
 }
 
 // Rerender makes the lines again (the day changed: the times are shown
 // otherwise).
 func (t *Timeline) Rerender() {
-	for i := range t.Items {
-		if !t.Items[i].LoadMore {
-			t.Items[i].line = Line(t.Items[i])
-		}
+	for i := range t.statuses {
+		t.statuses[i].line = Line(t.statuses[i])
 	}
+	t.layout()
 }
 
 // Update replaces the statuses whose target is s (s itself, or the boosts
 // of it) and says whether there was one.
 func (t *Timeline) Update(s *api.Status) bool {
 	found := false
-	for i, it := range t.Items {
-		if it.Status == nil {
-			continue
-		}
+	for i, it := range t.statuses {
 		if it.ID == s.ID || it.Status.Target().ID == s.ID {
-			t.Items[i].Status = it.Status.WithTarget(s)
-			t.Items[i].line = Line(t.Items[i])
+			t.statuses[i].Status = it.Status.WithTarget(s)
+			t.statuses[i].line = Line(t.statuses[i])
 			found = true
 		}
+	}
+	if found {
+		t.layout()
 	}
 	return found
 }
 
-// AddLoadMore puts a LOAD MORE at the top, unless there is one, and returns
-// its id: the statuses fetched next (the latest) go above it.
-func (t *Timeline) AddLoadMore() string {
-	if len(t.Items) > 0 && t.Items[0].LoadMore {
-		return t.Items[0].ID
-	}
-	createdAt := time.Unix(0, 0)
-	if len(t.Items) > 0 {
-		createdAt = t.Items[0].CreatedAt
-	}
-	lm := loadMoreItem(createdAt)
-	t.Items = append([]Item{lm}, t.Items...)
-	return lm.ID
-}
-
-// Delete removes the item id (a status deleted: its boosts too).
+// Delete removes the item id: a LOAD MORE, or a status deleted (its
+// boosts too).
 func (t *Timeline) Delete(id string) bool {
-	n := len(t.Items)
-	kept := t.Items[:0]
-	for _, it := range t.Items {
-		if it.ID == id || (it.Status != nil && it.Status.Reblog != nil && it.Status.Reblog.ID == id) {
+	if t.lm(id) != nil {
+		t.lms = slices.DeleteFunc(t.lms, func(lm Item) bool { return lm.ID == id })
+		t.anchor(nil)
+		return true
+	}
+	// (Of each status gone: the status kept above it, and below it.)
+	gone := map[string][2]string{}
+	up := ""
+	var down []string
+	kept := t.statuses[:0]
+	for _, it := range t.statuses {
+		if it.ID == id || (it.Status.Reblog != nil && it.Status.Reblog.ID == id) {
+			gone[it.ID] = [2]string{up, ""}
+			down = append(down, it.ID)
 			continue
 		}
+		for _, g := range down {
+			gone[g] = [2]string{gone[g][0], it.ID}
+		}
+		down = down[:0]
 		kept = append(kept, it)
+		up = it.ID
 	}
-	t.Items = kept
-	return len(kept) != n
+	t.statuses = kept
+	if len(gone) == 0 {
+		return false
+	}
+	t.anchor(gone)
+	return true
 }
 
 // Around returns the statuses next to the LOAD MORE id: newer (above it)
@@ -211,16 +386,6 @@ func (t *Timeline) Around(id string) (newer, older *api.Status, err error) {
 		older = t.Items[i+1].Status
 	}
 	return newer, older, nil
-}
-
-// AddOlder puts a LOAD MORE at the bottom, unless there is one: the
-// statuses older than those shown can be fetched.
-func (t *Timeline) AddOlder() {
-	if len(t.Items) == 0 || t.Items[len(t.Items)-1].LoadMore {
-		return
-	}
-	last := t.Items[len(t.Items)-1]
-	t.Items = append(t.Items, loadMoreItem(last.CreatedAt.Add(-time.Nanosecond)))
 }
 
 // Latest returns the latest statuses up to n, until the first LOAD MORE

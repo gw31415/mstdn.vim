@@ -49,8 +49,9 @@ func (v *View) Sync(t *Timeline) []Op {
 // Reset makes the next Sync send all the lines (the buffer was reloaded).
 func (v *View) Reset() { v.shown = false }
 
-// diff compares two lists of ids in the same order (the items keep their
-// order: some come, some go), and says false when they are not.
+// diff compares two lists of ids: the items keep their order mostly (some
+// come, some go); one that moved (a LOAD MORE) goes and comes again. It
+// says false when it cannot tell (an id twice).
 func diff(oldIDs, oldLines, newIDs, newLines []string) ([]Op, bool) {
 	inOld := make(map[string]bool, len(oldIDs))
 	for _, id := range oldIDs {
@@ -60,6 +61,10 @@ func diff(oldIDs, oldLines, newIDs, newLines []string) ([]Op, bool) {
 	for _, id := range newIDs {
 		inNew[id] = true
 	}
+	if len(inOld) != len(oldIDs) || len(inNew) != len(newIDs) {
+		return nil, false
+	}
+	moved := map[string]bool{}
 	var ops []Op
 	push := func(op Op) {
 		if n := len(ops); n > 0 {
@@ -83,7 +88,7 @@ func diff(oldIDs, oldLines, newIDs, newLines []string) ([]Op, bool) {
 		case i < len(oldIDs) && !inNew[oldIDs[i]]:
 			push(Op{Op: "delete", Lnum: line + 1, Count: 1, Lines: []string{}, IDs: []string{}})
 			i++
-		case j < len(newIDs) && !inOld[newIDs[j]]:
+		case j < len(newIDs) && (!inOld[newIDs[j]] || moved[newIDs[j]]):
 			push(Op{Op: "insert", Lnum: line, Lines: []string{newLines[j]}, IDs: []string{newIDs[j]}})
 			line++
 			j++
@@ -94,6 +99,11 @@ func diff(oldIDs, oldLines, newIDs, newLines []string) ([]Op, bool) {
 			line++
 			i++
 			j++
+		case i < len(oldIDs):
+			// (It is further down now: it goes, and comes there.)
+			moved[oldIDs[i]] = true
+			push(Op{Op: "delete", Lnum: line + 1, Count: 1, Lines: []string{}, IDs: []string{}})
+			i++
 		default:
 			return nil, false
 		}

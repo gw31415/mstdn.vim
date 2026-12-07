@@ -711,7 +711,7 @@ func (p *Plugin) refresh(b *buffer) {
 // status below it, or there are no more.
 func (p *Plugin) fill(b *buffer, lm string) error {
 	b.mu.Lock()
-	newer, older, err := b.tl.Around(lm)
+	newer, _, err := b.tl.Around(lm)
 	loading := err == nil && b.loading[lm]
 	if err == nil {
 		b.loading[lm] = true
@@ -752,12 +752,8 @@ func (p *Plugin) fill(b *buffer, lm string) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.tl.Add(statuses)
-	reached := older != nil && slices.ContainsFunc(statuses, func(s *api.Status) bool { return s.ID == older.ID })
-	// (No statuses: none newer than newer, or the timeline is empty.)
-	if reached || len(statuses) == 0 {
-		b.tl.Delete(lm)
-	}
+	// (lm goes once they reach the status below it, or none came.)
+	b.tl.Fill(lm, statuses)
 	p.sync(b)
 	return nil
 }
