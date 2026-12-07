@@ -141,6 +141,7 @@ function! s:apply(bufnr, ops, signs) abort
     call win_execute(winid, 'call winrestview(#{topline: 1})')
   endfor
   call s:placeholder(a:bufnr)
+  call s:center_alone(a:bufnr)
   call mstdn#preview#_lines_changed(a:bufnr)
   call s:define_signs()
   call sign_unplace('mstdn', #{buffer: a:bufnr})
@@ -148,6 +149,54 @@ function! s:apply(bufnr, ops, signs) abort
         \ {_, s -> #{buffer: a:bufnr, group: 'mstdn', name: s.name, lnum: s.lnum}}))
   if !empty(win_findbuf(a:bufnr)) && mode() !~# '^c'
     redraw
+  endif
+endfunction
+
+" A timeline whose only line is a LOAD MORE (it is being loaded, and the
+" statuses will be there) shows it at the center of its window: virtual
+" lines above it, and spaces before it.
+function! mstdn#internal#center_alone(bufnr) abort
+  call s:center_alone(a:bufnr)
+endfunction
+
+let s:ns = has('nvim') ? nvim_create_namespace('mstdn_center') : 0
+
+function! s:center_alone(bufnr) abort
+  let ids = getbufvar(a:bufnr, 'mstdn_ids', [])
+  let alone = len(ids) == 1 && ids[0] =~# '^loadmore-'
+  let winid = get(win_findbuf(a:bufnr), 0, 0)
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:ns, 0, -1)
+  elseif has('textprop')
+    if empty(prop_type_get('mstdn_center', #{bufnr: a:bufnr}))
+      call prop_type_add('mstdn_center', #{bufnr: a:bufnr})
+    endif
+    call prop_remove(#{type: 'mstdn_center', bufnr: a:bufnr, all: 1})
+  else
+    return
+  endif
+  if !alone || winid == 0
+    return
+  endif
+  let line = get(getbufline(a:bufnr, 1), 0, '')
+  let text = trim(line)
+  let above = max([0, (winheight(winid) - 1) / 2])
+  let width = winwidth(winid) - getwininfo(winid)[0].textoff
+  let pad = max([0, (width - strdisplaywidth(text)) / 2 - (strdisplaywidth(line) - strdisplaywidth(text))])
+  if has('nvim')
+    call nvim_buf_set_extmark(a:bufnr, s:ns, 0, 0, #{
+          \ virt_lines: repeat([[['', '']]], above), virt_lines_above: v:true,
+          \ virt_text: [[repeat(' ', pad), '']], virt_text_pos: 'inline'})
+    " (The lines above the first show only when the window is scrolled up
+    " to them.)
+    call win_execute(winid, 'call winrestview(#{topline: 1, topfill: ' .. above .. '})')
+  else
+    for _ in range(above)
+      call prop_add(1, 0, #{type: 'mstdn_center', bufnr: a:bufnr, text: ' ', text_align: 'above'})
+    endfor
+    if pad > 0
+      call prop_add(1, 1, #{type: 'mstdn_center', bufnr: a:bufnr, text: repeat(' ', pad)})
+    endif
   endif
 endfunction
 

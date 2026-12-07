@@ -94,6 +94,8 @@ the statuses will be: >
 	            ⋯ loading ▰▰▰▱▱▱▱▱▱▱ 37% 2 KB/4 KB ⋯
 <
 (only the bytes when the server does not say how many come).
+While a timeline has no statuses yet, that line is at the center of its
+window.
 
 A timeline opened again shows at once the statuses it showed last (kept in
 the cache, |mstdn-cache|; all of them, whatever the size of the window),
