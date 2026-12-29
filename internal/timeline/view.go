@@ -1,5 +1,7 @@
 package timeline
 
+import "slices"
+
 // Op is a change of the lines of a buffer, which mstdn#internal#apply()
 // makes:
 //
@@ -23,22 +25,67 @@ type Op struct {
 // View is what the buffer shows: the ids and the lines of its items, as the
 // last ops left them. Only what changed since is sent to the editor.
 type View struct {
-	ids   []string
-	lines []string
-	shown bool
+	ids    []string
+	lines  []string
+	unique bool // diff verified both ID lists on the last layout change
+	shown  bool
+}
+
+// A progress tick or a status edit often changes only the text. After
+// diff has checked ID uniqueness, equal IDs need no new lookup tables.
+func (v *View) sameIDs(items []Item) bool {
+	if !v.shown || !v.unique || len(v.ids) != len(items) {
+		return false
+	}
+	for i := range items {
+		if items[i].ID != v.ids[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func itemLine(items []Item, i int) string {
+	if items[i].LoadMore {
+		return loadMoreLine(items[i], i == len(items)-1)
+	}
+	return items[i].line
+}
+
+func (v *View) syncLines(items []Item) []Op {
+	var ops []Op
+	for i := range items {
+		line := itemLine(items, i)
+		if v.lines[i] == line {
+			continue
+		}
+		if len(ops) == 0 {
+			// An earlier reset can still be using the old slice.
+			v.lines = slices.Clone(v.lines)
+		}
+		v.lines[i] = line
+		if n := len(ops); n == 0 || ops[n-1].Lnum+len(ops[n-1].Lines) != i+1 {
+			ops = append(ops, Op{Op: "set", Lnum: i + 1})
+		}
+		op := &ops[len(ops)-1]
+		op.Lines = append(op.Lines, line)
+		op.IDs = append(op.IDs, v.ids[i])
+	}
+	return ops
 }
 
 // Sync returns the ops that make the buffer show t, and remembers it.
 func (v *View) Sync(t *Timeline) []Op {
+	if v.sameIDs(t.Items) {
+		return v.syncLines(t.Items)
+	}
 	ids := make([]string, len(t.Items))
 	lines := make([]string, len(t.Items))
-	for i, it := range t.Items {
-		ids[i], lines[i] = it.ID, it.line
-		if it.LoadMore {
-			lines[i] = loadMoreLine(it, i == len(t.Items)-1)
-		}
+	for i := range t.Items {
+		ids[i], lines[i] = t.Items[i].ID, itemLine(t.Items, i)
 	}
 	ops, ok := diff(v.ids, v.lines, ids, lines)
+	v.unique = ok
 	if !v.shown || !ok {
 		ops = []Op{{Op: "reset", Lines: lines, IDs: ids}}
 	}

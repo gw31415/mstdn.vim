@@ -300,3 +300,55 @@ func TestBar(t *testing.T) {
 		t.Error("progress kept")
 	}
 }
+
+func TestSyncOnlyChangedLines(t *testing.T) {
+	var tl Timeline
+	var v View
+	tl.Add(sts(4, 3, 2, 1))
+	first := v.Sync(&tl)
+	before := strings.Join(first[0].Lines, "\n")
+	for _, id := range []int{4, 3, 1} {
+		tl.Update(st(id, "edited"))
+	}
+	changes := v.Sync(&tl)
+	if len(changes) != 2 || changes[0].Op != "set" || changes[0].Lnum != 1 || strings.Join(changes[0].IDs, ",") != "4,3" || changes[1].Lnum != 4 {
+		t.Fatalf("changes: %#v", changes)
+	}
+	if got := v.Sync(&tl); got != nil {
+		t.Fatalf("unchanged: %v", got)
+	}
+	if strings.Join(first[0].Lines, "\n") != before {
+		t.Fatal("later changes overwrote the reset")
+	}
+	v.Reset()
+	if got := v.Sync(&tl); len(got) != 1 || got[0].Op != "reset" {
+		t.Fatalf("reload: %v", got)
+	}
+	// Even a repeated list of duplicate IDs must reset.
+	dup := Timeline{Items: []Item{tl.Items[0], tl.Items[0]}}
+	for range 2 {
+		if got := v.Sync(&dup); len(got) != 1 || got[0].Op != "reset" {
+			t.Fatalf("duplicate: %v", got)
+		}
+	}
+}
+
+func TestTrimKeepsLoadingGap(t *testing.T) {
+	old := MaxItems
+	MaxItems = 3
+	defer func() { MaxItems = old }()
+	var tl Timeline
+	tl.Add(sts(3, 2, 1))
+	tl.AddOlder()
+	id := tl.Items[3].ID
+	tl.SetLoading(id, true)
+	tl.SetProgress(id, 5, 10)
+	tl.Add(sts(4))
+	if ids(&tl) != "4 3 2 LM" || tl.Items[3].ID != id || !tl.Items[3].Loading || tl.Items[3].Progress != Bar(5, 10) {
+		t.Fatalf("trim: %v", tl.Items)
+	}
+	tl.SetLoading(id, false)
+	if tl.Items[3].Loading || tl.Items[3].Progress != "" {
+		t.Fatal("stale loading state")
+	}
+}

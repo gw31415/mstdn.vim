@@ -27,8 +27,13 @@ type Item struct {
 	below, above string
 }
 
+func statusKey(s *api.Status) Item {
+	return Item{ID: s.ID, CreatedAt: s.CreatedAt}
+}
+
 func statusItem(s *api.Status) Item {
-	it := Item{ID: s.ID, CreatedAt: s.CreatedAt, Status: s}
+	it := statusKey(s)
+	it.Status = s
 	it.line = Line(it)
 	return it
 }
@@ -65,7 +70,7 @@ func idLess(a, b string) bool {
 // status it was put below (the statuses older than that one are those it
 // fetches), whatever comes.
 type Timeline struct {
-	Items []Item // the lines: made of statuses and lms
+	Items []Item // read-only lines, valid until the next change
 
 	statuses []Item // newest first
 	lms      []Item
@@ -73,6 +78,10 @@ type Timeline struct {
 
 // layout makes Items of the statuses and the LOAD MOREs.
 func (t *Timeline) layout() {
+	if len(t.lms) == 0 {
+		t.Items = append(make([]Item, 0, len(t.statuses)), t.statuses...)
+		return
+	}
 	at := make(map[string][]Item, len(t.lms))
 	over := make(map[string][]Item, len(t.lms))
 	var top []Item
@@ -103,17 +112,36 @@ func (t *Timeline) layout() {
 // row (with no status between, one is enough: the one being fetched, else
 // the upper one).
 func (t *Timeline) anchor(gone map[string][2]string) {
-	has := make(map[string]bool, len(t.statuses))
-	for _, s := range t.statuses {
-		has[s.ID] = true
+	if len(t.lms) == 0 {
+		t.layout()
+		return
+	}
+	// A single gap is common and needs only one lookup.
+	var present map[string]bool
+	if len(t.lms) > 1 {
+		present = make(map[string]bool, len(t.statuses))
+		for i := range t.statuses {
+			present[t.statuses[i].ID] = true
+		}
+	}
+	has := func(id string) bool {
+		if present != nil {
+			return present[id]
+		}
+		for i := range t.statuses {
+			if t.statuses[i].ID == id {
+				return true
+			}
+		}
+		return false
 	}
 	for i := range t.lms {
 		lm := &t.lms[i]
-		if lm.below != "" && !has[lm.below] {
+		if lm.below != "" && !has(lm.below) {
 			// (Below the status above the one gone.)
 			lm.below = gone[lm.below][0]
 		}
-		if lm.above != "" && !has[lm.above] {
+		if lm.above != "" && !has(lm.above) {
 			// (Above the status below the one gone, else below the one
 			// above it.)
 			g := gone[lm.above]
@@ -124,6 +152,9 @@ func (t *Timeline) anchor(gone map[string][2]string) {
 		}
 	}
 	t.layout()
+	if len(t.lms) < 2 {
+		return
+	}
 	drop := map[string]bool{}
 	var prev *Item // the item kept last
 	for i := range t.Items {
@@ -209,7 +240,16 @@ func (t *Timeline) Add(statuses []*api.Status) {
 		for _, s := range t.statuses[MaxItems:] {
 			gone[s.ID] = [2]string{last, ""}
 		}
+		clear(t.statuses[MaxItems:])
 		t.statuses = t.statuses[:MaxItems]
+		// A gap below a trimmed status will move to the new end. Move
+		// it first so addBelow can reuse it (including its loading state).
+		for i := range t.lms {
+			lm := &t.lms[i]
+			if _, trimmed := gone[lm.below]; lm.below != "" && trimmed && last != "" {
+				lm.below = last
+			}
+		}
 		t.addBelow(last)
 	}
 	t.anchor(gone)
@@ -273,9 +313,9 @@ func (t *Timeline) Fill(id string, statuses []*api.Status) {
 		t.Delete(id)
 		return
 	}
-	oldest := statusItem(statuses[0])
+	oldest := statusKey(statuses[0])
 	for _, s := range statuses[1:] {
-		if it := statusItem(s); before(oldest, it) {
+		if it := statusKey(s); before(oldest, it) {
 			oldest = it
 		}
 	}
@@ -292,8 +332,19 @@ func (t *Timeline) Fill(id string, statuses []*api.Status) {
 
 func (t *Timeline) setLM(id string, fn func(*Item)) {
 	if lm := t.lm(id); lm != nil {
+		was := *lm
 		fn(lm)
-		t.layout()
+		if was.Loading == lm.Loading && was.Progress == lm.Progress {
+			return
+		}
+		// Neither the anchor nor the order changed. Only this LOAD MORE
+		// needs the updated loading state.
+		for i := range t.Items {
+			if t.Items[i].LoadMore && t.Items[i].ID == id {
+				t.Items[i] = *lm
+				break
+			}
+		}
 	}
 }
 
@@ -364,6 +415,7 @@ func (t *Timeline) Delete(id string) bool {
 		kept = append(kept, it)
 		up = it.ID
 	}
+	clear(t.statuses[len(kept):])
 	t.statuses = kept
 	if len(gone) == 0 {
 		return false
